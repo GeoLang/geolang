@@ -20,10 +20,14 @@ executor would otherwise have to write every caller's files to one directory.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import threading
+from collections.abc import AsyncIterator
 
 import httpx
+from fastapi import Request
 
 from src.api.tool_run_limits import ToolRunLimits
 from src.core.auth import exchange_tool_token, platform_secret, source_token_role
@@ -115,11 +119,32 @@ def tool_execution_token(name: str, source_token: str | None) -> str | None:
 tool_runs = ToolRunLimits.from_environment()
 
 
+async def caller_disconnected_event(
+    request: Request,
+) -> AsyncIterator[threading.Event]:
+    caller_disconnected = threading.Event()
+
+    async def set_on_disconnect() -> None:
+        # uvicorn answers receive with http.disconnect once the socket closes
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        caller_disconnected.set()
+
+    watcher = asyncio.create_task(set_on_disconnect())
+    try:
+        yield caller_disconnected
+    finally:
+        # uvicorn cancels running requests at its graceful shutdown timeout
+        caller_disconnected.set()
+        watcher.cancel()
+
+
 def execute_tool(
     name: str,
     func,
     args: dict,
     token: str | None,
+    caller_disconnected: threading.Event,
 ) -> str:
     """Run one already-validated tool call and answer with its result.
 
@@ -132,10 +157,36 @@ def execute_tool(
         if url is None:
             with user_token_scope(token):
                 return str(func(**args))
-        return _execute_remotely(url, name, args, token)
+        return _execute_remotely(url, name, args, token, caller_disconnected)
 
 
-def _execute_remotely(url: str, name: str, args: dict, token: str | None) -> str:
+CALLER_DISCONNECT_POLL_SECONDS = 0.05
+
+
+async def _post_until_caller_disconnects(
+    url: str, body: dict, headers: dict, caller_disconnected: threading.Event
+) -> httpx.Response:
+    async with httpx.AsyncClient(timeout=EXECUTOR_TIMEOUT_SECONDS) as client:
+        post = asyncio.create_task(client.post(url, json=body, headers=headers))
+        while not caller_disconnected.is_set():
+            finished, _ = await asyncio.wait(
+                {post}, timeout=CALLER_DISCONNECT_POLL_SECONDS
+            )
+            if finished:
+                return post.result()
+        # httpcore closes the connection of a cancelled request
+        post.cancel()
+        await asyncio.wait({post})
+    raise RuntimeError("the caller disconnected before the tool finished")
+
+
+def _execute_remotely(
+    url: str,
+    name: str,
+    args: dict,
+    token: str | None,
+    caller_disconnected: threading.Event,
+) -> str:
     headers = {}
     secret = executor_secret()
     if secret:
@@ -147,16 +198,18 @@ def _execute_remotely(url: str, name: str, args: dict, token: str | None) -> str
         outputs_directory = current_caller_directory()
 
     try:
-        response = httpx.post(
-            f"{url}/run/{name}",
-            # own fields, not args: args are the caller's to write
-            json={
-                "args": args,
-                "outputs_directory": outputs_directory,
-                "document_id": current_bound_document(),
-            },
-            headers=headers,
-            timeout=EXECUTOR_TIMEOUT_SECONDS,
+        response = asyncio.run(
+            _post_until_caller_disconnects(
+                f"{url}/run/{name}",
+                # own fields, not args: args are the caller's to write
+                {
+                    "args": args,
+                    "outputs_directory": outputs_directory,
+                    "document_id": current_bound_document(),
+                },
+                headers,
+                caller_disconnected,
+            )
         )
     except httpx.HTTPError as e:
         raise RuntimeError(f"the tool executor is unreachable: {e}") from e

@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import secrets
 from contextlib import asynccontextmanager
+from threading import Event
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -32,7 +33,11 @@ from pydantic import BaseModel, ValidationError
 
 from src.agents.agent_manager import load_external_tools
 from src.api.tool_worker_pool import ToolRun, tool_workers
-from src.core.tool_executor import EXECUTOR_SECRET_ENV, executor_secret
+from src.core.tool_executor import (
+    EXECUTOR_SECRET_ENV,
+    caller_disconnected_event,
+    executor_secret,
+)
 from src.core.user_token import bearer_token
 from src.core.utils import valid_caller_directory_name
 
@@ -82,6 +87,7 @@ class ToolCallRequest(BaseModel):
 def run_tool(
     name: str,
     request: ToolCallRequest,
+    caller_disconnected: Annotated[Event, Depends(caller_disconnected_event)],
     authorization: Annotated[str | None, Header()] = None,
 ):
     """Execute one tool as the holder of the bearer, and answer with its result."""
@@ -110,7 +116,8 @@ def run_tool(
             token=bearer_token(authorization),
             outputs_directory=directory,
             document_id=request.document_id,
-        )
+        ),
+        caller_disconnected,
     )
 
 

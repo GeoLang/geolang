@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 
 import anyio.to_thread
 import mcp_types
@@ -39,6 +40,7 @@ from src.core.auth import mcp_token_error
 from src.core.bound_document import bound_document_scope, document_id_of
 from src.core.tool_executor import (
     AGORA_WRITE_SCOPE,
+    caller_disconnected_event,
     downstream_token,
     execute_tool,
 )
@@ -217,14 +219,24 @@ def create_mcp_app(
 
         binding = document_binding(ctx.request.headers) if ctx.request else None
 
-        def run_tool():
-            with bound_document_scope(document_id_of(binding)):
-                return execute_tool(params.name, func, args, token)
-
         try:
-            # a tool call blocks for minutes, so it must not run on the event
-            # loop that is serving every other MCP request
-            result = await anyio.to_thread.run_sync(run_tool)
+            # mcp's JSON response mode reads no http.disconnect itself
+            async with asynccontextmanager(caller_disconnected_event)(
+                ctx.request
+            ) as caller_disconnected:
+
+                def run_tool():
+                    with bound_document_scope(document_id_of(binding)):
+                        return execute_tool(
+                            params.name, func, args, token, caller_disconnected
+                        )
+
+                # a tool call blocks for minutes, so it must not run on the event
+                # loop that is serving every other MCP request
+                # anyio waits out the thread on cancel without abandon_on_cancel
+                result = await anyio.to_thread.run_sync(
+                    run_tool, abandon_on_cancel=True
+                )
         except Exception as e:
             logger.exception(f"Tool {params.name} failed")
             return _text_result(f"❌ Tool execution failed: {e}", is_error=True)

@@ -8,6 +8,7 @@ import asyncio
 import json
 import pathlib
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -78,7 +79,10 @@ def approve(manifest: str, caller: str | None = None) -> None:
 
 def press_approve(manifest: str) -> dict:
     """The approve click, through the route the viewer's button posts to."""
-    return server.approve_workflow(server.ApprovalRequest(manifest_toml=manifest))
+    return server.approve_workflow(
+        server.ApprovalRequest(manifest_toml=manifest),
+        caller_disconnected=threading.Event(),
+    )
 
 # "wide" is declared before the step it consumes, so only geodukt's reported
 # order puts the plan in execution order
@@ -787,6 +791,7 @@ def test_a_viewer_run_is_reported_back_into_the_session(geodukt, monkeypatch):
         server.ToolCallRequest(
             args={"manifest_toml": MANIFEST}, notify=True, thread_id="thread-7"
         ),
+        caller_disconnected=threading.Event(),
     )
 
     assert "catchment: 12 features" in body["result"]
@@ -818,6 +823,7 @@ def test_a_viewer_run_that_names_no_session_is_reported_nowhere(geodukt):
         body = server.run_tool(
             "run_workflow",
             server.ToolCallRequest(args={"manifest_toml": MANIFEST}, notify=True),
+            caller_disconnected=threading.Event(),
         )
 
         assert "catchment: 12 features" in body["result"]
@@ -838,6 +844,7 @@ def test_a_viewer_run_reaches_the_session_the_caller_named(geodukt):
             server.ToolCallRequest(
                 args={"manifest_toml": MANIFEST}, notify=True, thread_id="thread-7"
             ),
+            caller_disconnected=threading.Event(),
         )
 
         assert messages.call_count == 1
@@ -856,6 +863,7 @@ def test_an_approved_run_reaches_geodukt_as_the_approving_user(geodukt):
         "run_workflow",
         server.ToolCallRequest(args={"manifest_toml": MANIFEST}),
         authorization="Bearer header.payload.signature",
+        caller_disconnected=threading.Event(),
     )
 
     assert "catchment: 12 features" in body["result"]
@@ -875,7 +883,9 @@ def test_the_models_own_run_is_not_reported_twice(geodukt, monkeypatch):
 
     # exactly the body sibyl sends: no notify field at all
     body = server.run_tool(
-        "run_workflow", server.ToolCallRequest(**{"args": {"manifest_toml": MANIFEST}})
+        "run_workflow",
+        server.ToolCallRequest(**{"args": {"manifest_toml": MANIFEST}}),
+        caller_disconnected=threading.Event(),
     )
 
     assert "catchment: 12 features" in body["result"]
@@ -897,6 +907,7 @@ def test_a_failed_viewer_run_is_still_reported(geodukt, monkeypatch):
         server.ToolCallRequest(
             args={"manifest_toml": MANIFEST}, notify=True, thread_id="thread-7"
         ),
+        caller_disconnected=threading.Event(),
     )
 
     assert len(sent) == 1

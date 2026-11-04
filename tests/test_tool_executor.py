@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 import httpx
 import jwt
@@ -26,7 +26,7 @@ from src.api.tool_worker_pool import (
     TIMEOUT_ENV,
     tool_workers,
 )
-from src.core import tool_executor, utils
+from src.core import utils
 from src.core.auth import (
     MCP_SOURCE_ROLE_CLAIM,
     SECRET_ENV,
@@ -65,6 +65,7 @@ PLATFORM_SECRET = "test-platform-secret-0123456789ab"
 EXECUTOR_URL = "http://executor:8081"
 TOKEN = "header.payload.signature"
 DOCUMENT_ID = "0f8b1c2d-3e4f-4a5b-8c7d-9e0f1a2b3c4d"
+CALLER_CONNECTED = Event()
 
 client = TestClient(executor.app)
 
@@ -108,11 +109,11 @@ def remote(monkeypatch):
     monkeypatch.setenv(EXECUTOR_SECRET_ENV, SECRET)
     sent = []
 
-    def post(url, json, headers, timeout):
+    async def post(self, url, json, headers):
         sent.append({"url": url, "json": json, "headers": headers})
         return httpx.Response(200, json={"result": "ok"}, request=httpx.Request("POST", url))
 
-    monkeypatch.setattr(tool_executor.httpx, "post", post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
     return sent
 
 
@@ -122,7 +123,7 @@ def remote(monkeypatch):
 def test_without_an_executor_the_tool_runs_here(monkeypatch):
     monkeypatch.delenv(EXECUTOR_URL_ENV, raising=False)
 
-    assert execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN) == (
+    assert execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN, CALLER_CONNECTED) == (
         f"ran as {TOKEN}"
     )
 
@@ -130,7 +131,7 @@ def test_without_an_executor_the_tool_runs_here(monkeypatch):
 def test_the_token_does_not_outlive_an_in_process_call(monkeypatch):
     monkeypatch.delenv(EXECUTOR_URL_ENV, raising=False)
 
-    execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN)
+    execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN, CALLER_CONNECTED)
 
     assert current_user_token() is None
 
@@ -143,7 +144,7 @@ def test_with_an_executor_the_tool_does_not_run_here(remote):
         ran.append(True)
         return "local"
 
-    assert execute_tool("probe", probe, {"a": 1}, TOKEN) == "ok"
+    assert execute_tool("probe", probe, {"a": 1}, TOKEN, CALLER_CONNECTED) == "ok"
     assert ran == []
     assert sent_once(remote)["url"] == f"{EXECUTOR_URL}/run/probe"
     assert sent_once(remote)["json"]["args"] == {"a": 1}
@@ -155,7 +156,7 @@ def sent_once(sent):
 
 
 def test_the_executor_call_carries_the_secret_and_the_caller(remote):
-    execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN)
+    execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN, CALLER_CONNECTED)
 
     headers = sent_once(remote)["headers"]
     assert headers[EXECUTOR_SECRET_HEADER] == SECRET
@@ -163,43 +164,43 @@ def test_the_executor_call_carries_the_secret_and_the_caller(remote):
 
 
 def test_an_anonymous_call_carries_no_authorization(remote):
-    execute_tool("probe", tool_that_reports_its_caller, {}, None)
+    execute_tool("probe", tool_that_reports_its_caller, {}, None, CALLER_CONNECTED)
 
     assert "Authorization" not in sent_once(remote)["headers"]
 
 
 def test_a_tool_failure_in_the_executor_is_raised_here(monkeypatch, remote):
-    def post(url, json, headers, timeout):
+    async def post(self, url, json, headers):
         return httpx.Response(
             200,
             json={"error": "no such column"},
             request=httpx.Request("POST", url),
         )
 
-    monkeypatch.setattr(tool_executor.httpx, "post", post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
 
     with pytest.raises(RuntimeError, match="no such column"):
-        execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN)
+        execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN, CALLER_CONNECTED)
 
 
 def test_an_unreachable_executor_says_so(monkeypatch, remote):
-    def post(url, json, headers, timeout):
+    async def post(self, url, json, headers):
         raise httpx.ConnectError("connection refused")
 
-    monkeypatch.setattr(tool_executor.httpx, "post", post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
 
     with pytest.raises(RuntimeError, match="executor is unreachable"):
-        execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN)
+        execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN, CALLER_CONNECTED)
 
 
 def test_a_refused_executor_call_is_not_reported_as_a_tool_result(monkeypatch, remote):
-    def post(url, json, headers, timeout):
+    async def post(self, url, json, headers):
         return httpx.Response(401, json={"detail": "no"}, request=httpx.Request("POST", url))
 
-    monkeypatch.setattr(tool_executor.httpx, "post", post)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
 
     with pytest.raises(RuntimeError, match="refused the call with 401"):
-        execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN)
+        execute_tool("probe", tool_that_reports_its_caller, {}, TOKEN, CALLER_CONNECTED)
 
 
 # ── the executor's own gate ──────────────────────────────────────────────
@@ -323,6 +324,7 @@ def forwarded_for(subject, monkeypatch, remote):
         tool_that_reports_its_directory,
         {},
         platform_token(subject),
+        CALLER_CONNECTED,
     )
     return remote[-1]["json"]
 
@@ -357,6 +359,7 @@ def test_the_forwarded_call_names_the_bound_map(monkeypatch, remote):
             tool_that_reports_the_bound_map,
             {},
             platform_token("alice", role="viewer"),
+            CALLER_CONNECTED,
         )
 
     assert remote[-1]["json"]["document_id"] == DOCUMENT_ID
@@ -412,7 +415,7 @@ def test_the_executor_only_receives_the_named_tools_scopes(
     monkeypatch.setenv(SECRET_ENV, PLATFORM_SECRET)
     source = platform_token("alice", role="admin")
 
-    execute_tool(name, tool_that_reports_its_caller, {}, source)
+    execute_tool(name, tool_that_reports_its_caller, {}, source, CALLER_CONNECTED)
 
     bearer = remote[-1]["headers"]["Authorization"].removeprefix("Bearer ")
     claims = jwt.decode(bearer, PLATFORM_SECRET, algorithms=["HS256"])
@@ -427,7 +430,7 @@ def test_a_viewer_cannot_receive_the_workflow_run_scope(monkeypatch, remote):
     source = platform_token("alice", role="viewer")
 
     with pytest.raises(PermissionError, match="viewer role"):
-        execute_tool("run_workflow", tool_that_reports_its_caller, {}, source)
+        execute_tool("run_workflow", tool_that_reports_its_caller, {}, source, CALLER_CONNECTED)
 
     assert remote == []
 
@@ -440,6 +443,7 @@ def test_known_read_roles_keep_read_scopes(monkeypatch, remote):
         tool_that_reports_its_caller,
         {},
         platform_token("alice", role="viewer"),
+        CALLER_CONNECTED,
     )
 
     bearer = remote[-1]["headers"]["Authorization"].removeprefix("Bearer ")
@@ -452,7 +456,7 @@ def test_an_unknown_role_cannot_receive_a_downstream_scope(monkeypatch, remote):
     source = platform_token("alice", role="typo")
 
     with pytest.raises(PermissionError, match="typo role"):
-        execute_tool("ptolemy_query", tool_that_reports_its_caller, {}, source)
+        execute_tool("ptolemy_query", tool_that_reports_its_caller, {}, source, CALLER_CONNECTED)
 
     assert remote == []
 
@@ -461,7 +465,7 @@ def test_mcp_exchange_keeps_the_source_role_as_the_authority(monkeypatch, remote
     monkeypatch.setenv(SECRET_ENV, PLATFORM_SECRET)
     source = sign_mcp_token("alice", "Alice", "editor", 60)
 
-    execute_tool("run_workflow", tool_that_reports_its_caller, {}, source)
+    execute_tool("run_workflow", tool_that_reports_its_caller, {}, source, CALLER_CONNECTED)
 
     bearer = remote[-1]["headers"]["Authorization"].removeprefix("Bearer ")
     claims = jwt.decode(bearer, PLATFORM_SECRET, algorithms=["HS256"])
@@ -475,7 +479,7 @@ def test_tool_expiry_is_capped_by_five_minutes_and_the_source(monkeypatch, remot
     source = platform_token("alice", lifetime=timedelta(seconds=30))
     source_expiry = jwt.decode(source, PLATFORM_SECRET, algorithms=["HS256"])["exp"]
 
-    execute_tool("probe", tool_that_reports_its_caller, {}, source)
+    execute_tool("probe", tool_that_reports_its_caller, {}, source, CALLER_CONNECTED)
 
     bearer = remote[-1]["headers"]["Authorization"].removeprefix("Bearer ")
     claims = jwt.decode(bearer, PLATFORM_SECRET, algorithms=["HS256"])
@@ -487,7 +491,7 @@ def test_a_gated_anonymous_call_is_refused_before_the_executor(monkeypatch, remo
     monkeypatch.setenv(SECRET_ENV, PLATFORM_SECRET)
 
     with pytest.raises(RuntimeError, match="could not mint a scoped token"):
-        execute_tool("probe", tool_that_reports_its_directory, {}, None)
+        execute_tool("probe", tool_that_reports_its_directory, {}, None, CALLER_CONNECTED)
 
     assert remote == []
 

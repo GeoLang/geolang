@@ -12,7 +12,7 @@ import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 from typing import Annotated
 
@@ -88,7 +88,11 @@ from src.core.bound_document import (
     document_id_of,
 )
 from src.core.markers import VIEWER_COMMAND_MARKER, marker_payloads
-from src.core.tool_executor import execute_tool, report_configuration
+from src.core.tool_executor import (
+    caller_disconnected_event,
+    execute_tool,
+    report_configuration,
+)
 from src.core.user_token import bearer_token, user_token_scope
 from src.core.utils import (
     EXEC_DIR,
@@ -374,6 +378,7 @@ def unknown_tool_detail(name: str) -> str:
 def run_tool(
     name: str,
     request: ToolCallRequest,
+    caller_disconnected: Annotated[Event, Depends(caller_disconnected_event)],
     authorization: Annotated[str | None, Header()] = None,
     document: Annotated[str | None, Header(alias=DOCUMENT_HEADER)] = None,
 ):
@@ -414,7 +419,14 @@ def run_tool(
 
     try:
         with bound_document_scope(document_id_of(document)):
-            result = execute_tool(name, func, args, token)
+            # cloudfront drops a POST when the origin is silent for its response timeout
+            result = execute_tool(
+                name,
+                func,
+                args,
+                token,
+                Event() if request.notify else caller_disconnected,
+            )
     except ToolRunRefused as e:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(e))
     except Exception as e:
@@ -453,6 +465,7 @@ APPROVED_ATTRIBUTE = "APPROVED"
 @app.post("/workflow/approve", dependencies=[Depends(platform_auth)])
 def approve_workflow(
     request: ApprovalRequest,
+    caller_disconnected: Annotated[Event, Depends(caller_disconnected_event)],
     authorization: Annotated[str | None, Header()] = None,
 ):
     """Record that the person at the viewer approved a plan.
@@ -475,7 +488,11 @@ def approve_workflow(
 
     try:
         result = execute_tool(
-            APPROVAL_TOOL, func, {"manifest_toml": request.manifest_toml}, token
+            APPROVAL_TOOL,
+            func,
+            {"manifest_toml": request.manifest_toml},
+            token,
+            caller_disconnected,
         )
     except ToolRunRefused as e:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(e))
@@ -514,7 +531,6 @@ async def agent_event_stream(
     run. Both go into the system prompt, so the model answers about the map in
     front of the asker and can name an action back.
     """
-    loop = asyncio.get_running_loop()
     q: asyncio.Queue = asyncio.Queue()
     body = {**run_fields(state), "message": message}
     if user_token:
@@ -525,26 +541,26 @@ async def agent_event_stream(
     if document:
         body["document"] = document
 
-    def run_in_thread():
+    async def read_sibyl_stream():
         # no read timeout: a tool call can keep the stream silent for minutes
         timeout = httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)
         try:
-            with httpx.Client(timeout=timeout) as client:
-                with client.stream(
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream(
                     "POST",
                     f"{SIBYL_URL}/runs",
                     json=body,
                 ) as response:
                     response.raise_for_status()
-                    for line in response.iter_lines():
+                    async for line in response.aiter_lines():
                         if line.strip():
-                            loop.call_soon_threadsafe(q.put_nowait, json.loads(line))
+                            q.put_nowait(json.loads(line))
         except Exception as e:
-            loop.call_soon_threadsafe(q.put_nowait, {"__error__": str(e)})
+            q.put_nowait({"__error__": str(e)})
         finally:
-            loop.call_soon_threadsafe(q.put_nowait, None)
+            q.put_nowait(None)
 
-    Thread(target=run_in_thread, daemon=True).start()
+    sibyl_stream = asyncio.create_task(read_sibyl_stream())
 
     all_content = []
     assistant_texts = []
@@ -554,73 +570,78 @@ async def agent_event_stream(
     # map its tools wrote before the error goes out
     run_error = None
 
-    while True:
-        try:
-            event = await asyncio.wait_for(q.get(), timeout=15.0)
-        except asyncio.TimeoutError:
-            # Send keepalive comment to prevent browser SSE timeout
-            yield ("keepalive", None)
-            continue
-        if event is None:
-            break
+    try:
+        while True:
+            try:
+                event = await asyncio.wait_for(q.get(), timeout=15.0)
+            except asyncio.TimeoutError:
+                # Send keepalive comment to prevent browser SSE timeout
+                yield ("keepalive", None)
+                continue
+            if event is None:
+                break
 
-        if "__error__" in event:
-            run_error = event["__error__"]
-            break
+            if "__error__" in event:
+                run_error = event["__error__"]
+                break
 
-        kind = event.get("kind")
+            kind = event.get("kind")
 
-        if kind == "tool_call":
-            tool_name = str(event.get("name", "") or "")
-            tool_args = str(event.get("args", "") or "")
-            logger.info(f"TOOL CALL: {tool_name}({tool_args[:200]})")
-            yield ("progress", get_progress_text(tool_name, tool_args))
-            continue
+            if kind == "tool_call":
+                tool_name = str(event.get("name", "") or "")
+                tool_args = str(event.get("args", "") or "")
+                logger.info(f"TOOL CALL: {tool_name}({tool_args[:200]})")
+                yield ("progress", get_progress_text(tool_name, tool_args))
+                continue
 
-        if kind in ("text", "tool_return"):
-            content = str(event.get("content", "") or "")
+            if kind in ("text", "tool_return"):
+                content = str(event.get("content", "") or "")
 
-            if kind == "tool_return":
-                logger.info(f"TOOL RETURN: {event.get('name')} {content[:300]}")
-                # Surface tool errors as progress events so the user sees them
-                if content.startswith("❌") or content.startswith("ERROR"):
-                    yield ("progress", content[:200].split("\n")[0])
-            else:
-                assistant_texts.append(content)
+                if kind == "tool_return":
+                    logger.info(f"TOOL RETURN: {event.get('name')} {content[:300]}")
+                    # Surface tool errors as progress events so the user sees them
+                    if content.startswith("❌") or content.startswith("ERROR"):
+                        yield ("progress", content[:200].split("\n")[0])
+                else:
+                    assistant_texts.append(content)
 
-            if event.get("name") not in OUTPUT_LISTING_TOOLS:
-                all_content.append(content)
+                if event.get("name") not in OUTPUT_LISTING_TOOLS:
+                    all_content.append(content)
 
-            # UI spec from the emit_ui_spec tool
-            if ui_spec is None and "__UI_SPEC__:" in content:
-                try:
-                    ui_spec = json.loads(content.split("__UI_SPEC__:", 1)[1])
-                except Exception:
-                    pass
+                # UI spec from the emit_ui_spec tool
+                if ui_spec is None and "__UI_SPEC__:" in content:
+                    try:
+                        ui_spec = json.loads(content.split("__UI_SPEC__:", 1)[1])
+                    except Exception:
+                        pass
 
-            # Viewer commands from the viewer_control tool
-            for command in marker_payloads(content, VIEWER_COMMAND_MARKER):
-                yield ("viewer_cmd", command)
+                # Viewer commands from the viewer_control tool
+                for command in marker_payloads(content, VIEWER_COMMAND_MARKER):
+                    yield ("viewer_cmd", command)
 
-            # Workflow plan from plan_workflow, awaiting the user's approval
-            for plan in marker_payloads(content, "__PLAN__:"):
-                planned = True
-                yield ("plan", plan)
+                # Workflow plan from plan_workflow, awaiting the user's approval
+                for plan in marker_payloads(content, "__PLAN__:"):
+                    planned = True
+                    yield ("plan", plan)
 
-            # Per-step outcome of a run the model started itself, from run_workflow
-            for report in marker_payloads(content, "__RUN__:"):
-                yield ("run", report)
+                # Per-step outcome of a run the model started itself, from run_workflow
+                for report in marker_payloads(content, "__RUN__:"):
+                    yield ("run", report)
 
-            if kind == "text":
-                yield ("text", content)
-            continue
+                if kind == "text":
+                    yield ("text", content)
+                continue
 
-        if kind == "error":
-            run_error = event.get("message", "")
-            break
+            if kind == "error":
+                run_error = event.get("message", "")
+                break
 
-        if kind == "done":
-            break
+            if kind == "done":
+                break
+    except (asyncio.CancelledError, GeneratorExit):
+        # sibyl aborts its run and the tool call in flight when this socket closes
+        sibyl_stream.cancel()
+        raise
 
     # a plan names output files that do not exist yet, and the inference below
     # cannot tell those from files a tool actually wrote

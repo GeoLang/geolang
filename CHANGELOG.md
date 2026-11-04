@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-11-03: a tool run in the executor stops when its caller disconnects,
+  instead of holding its slot until the 840 s worker timeout. `/run/{name}`,
+  `/tools/{name}`, `/workflow/approve` and the MCP endpoint watch for
+  `http.disconnect`, the API closes its request to the executor, and the
+  executor kills the worker's process group. `/chat/agui` closes its stream
+  from sibyl when the viewer disconnects, so sibyl aborts the run. A
+  `/tools/{name}` call with `notify` still runs to its end.
 - 2026-10-19: the map tool's column check reads a layer's field names with
   `pyogrio.read_info` instead of reading every row, which `rows=0` still did.
 

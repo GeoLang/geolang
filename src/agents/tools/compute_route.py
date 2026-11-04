@@ -121,7 +121,7 @@ def compute_route(
                         turn_summary = [
                             f"  • {s['maneuver']} onto {s['name']} ({s.get('distance_m', 0) / 1000:.1f}km)"
                             for s in steps[:6]
-                            if s.get("maneuver") and s.get("name")
+                            if s.get("maneuver") and s.get("name") and s.get("distance_m", 0) > 0
                         ]
                         parts = [
                             f"Route: {origin} → {destination} ({travel_mode}, itinera)",

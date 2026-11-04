@@ -46,6 +46,7 @@ READY = "ready"
 FINISHED = "finished"
 OVER_MEMORY = "over the memory limit"
 OVER_TIME = "over the time limit"
+CALLER_DISCONNECTED = "its caller disconnected"
 STOPPED = "stopped without answering"
 NEVER_STARTED = "never started"
 
@@ -56,6 +57,7 @@ RUN_FAILED_MESSAGES = {
     OVER_TIME: (
         "{name} exceeded the {timeout:g} second time limit, ask for a smaller area"
     ),
+    CALLER_DISCONNECTED: "{name} was stopped because its caller disconnected",
     STOPPED: "{name} stopped without answering, it may have run out of memory",
     NEVER_STARTED: "{name} could not be started by the tool executor",
 }
@@ -190,7 +192,11 @@ def _stop(worker: Worker) -> None:
 
 
 def _next_message(
-    worker: Worker, deadline: float, limit_mb: int, caller: str
+    worker: Worker,
+    deadline: float,
+    limit_mb: int,
+    caller: str,
+    caller_disconnected: threading.Event,
 ) -> tuple[object, str | None]:
     limit_kilobytes = limit_mb * KILOBYTES_PER_MEBIBYTE
     while True:
@@ -209,6 +215,8 @@ def _next_message(
         # an exited worker can still have its reply waiting in the pipe
         if not worker.process.is_alive() and not worker.connection.poll():
             return None, STOPPED
+        if caller_disconnected.is_set():
+            return None, CALLER_DISCONNECTED
         if resident_kilobytes(worker.process.pid) > limit_kilobytes:
             return None, OVER_MEMORY
         if time.monotonic() >= deadline:
@@ -246,7 +254,7 @@ class ToolWorkerPool:
         for worker in waiting:
             _stop(worker)
 
-    def run(self, tool_run: ToolRun) -> dict:
+    def run(self, tool_run: ToolRun, caller_disconnected: threading.Event) -> dict:
         limit = max_concurrent()
         if not self._take_slot(limit):
             logger.warning(
@@ -254,7 +262,9 @@ class ToolWorkerPool:
             )
             return {"error": BUSY_MESSAGE.format(limit=limit, name=tool_run.name)}
         try:
-            return self._run_in_worker(self._take_worker(), tool_run)
+            return self._run_in_worker(
+                self._take_worker(), tool_run, caller_disconnected
+            )
         finally:
             self._release_slot()
 
@@ -304,18 +314,27 @@ class ToolWorkerPool:
                 with self._idle_lock:
                     self._idle.append(worker)
 
-    def _run_in_worker(self, worker: Worker, tool_run: ToolRun) -> dict:
+    def _run_in_worker(
+        self, worker: Worker, tool_run: ToolRun, caller_disconnected: threading.Event
+    ) -> dict:
         limit_mb = memory_limit_mb()
         timeout = tool_timeout_seconds()
         caller = tool_run.outputs_directory or ANONYMOUS_OUTPUTS_DIRECTORY
         logger.info(f"tool {tool_run.name} started in worker {worker.process.pid}")
 
         _, failure = _next_message(
-            worker, time.monotonic() + WORKER_START_SECONDS, limit_mb, caller
+            worker,
+            time.monotonic() + WORKER_START_SECONDS,
+            limit_mb,
+            caller,
+            caller_disconnected,
         )
         if failure is not None:
-            self._end_run(worker, tool_run.name, NEVER_STARTED)
-            return _failed(NEVER_STARTED, tool_run, limit_mb, timeout)
+            reason = (
+                CALLER_DISCONNECTED if failure == CALLER_DISCONNECTED else NEVER_STARTED
+            )
+            self._end_run(worker, tool_run.name, reason)
+            return _failed(reason, tool_run, limit_mb, timeout)
 
         try:
             worker.connection.send(tool_run)
@@ -324,7 +343,7 @@ class ToolWorkerPool:
             return _failed(STOPPED, tool_run, limit_mb, timeout)
 
         reply, failure = _next_message(
-            worker, time.monotonic() + timeout, limit_mb, caller
+            worker, time.monotonic() + timeout, limit_mb, caller, caller_disconnected
         )
         if failure is not None:
             self._end_run(worker, tool_run.name, failure)
