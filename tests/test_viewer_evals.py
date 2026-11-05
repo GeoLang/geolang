@@ -14,8 +14,15 @@ import respx
 from evals import viewer_runner
 from evals.scoring import aggregate
 from evals.viewer_replies import MAXIMUM_FOLLOW_UPS
-from evals.viewer_runner import capture_calls, viewer_skip_reason
+from evals.viewer_runner import (
+    capture_calls,
+    replay_recording,
+    resolve_and_score,
+    viewer_skip_reason,
+    write_recording,
+)
 from evals.viewer_scoring import (
+    VIEWER_CONTROL_TOOL,
     ViewerTask,
     equivalent_identifiers,
     load_tasks,
@@ -267,9 +274,11 @@ def test_every_task_names_an_action_the_viewer_offers():
     tasks = load_tasks(TASKS_DIR)
     catalogue_names = {entry["name"] for entry in CATALOGUE}
 
-    assert len(tasks) == 82
+    assert len(tasks) == 93
     assert all(t.prompt and t.notes for t in tasks)
     for task in tasks:
+        if task.tool != VIEWER_CONTROL_TOOL:
+            continue
         assert task.action == "run", task.id
         assert task.name in catalogue_names, task.id
 
@@ -279,6 +288,25 @@ def test_the_suite_covers_every_action_in_the_catalogue():
     covered = {t.name for t in tasks if t.action == "run"}
 
     assert covered == {entry["name"] for entry in CATALOGUE}
+
+
+def test_every_task_asking_about_eval_duplex_has_it_uploaded():
+    tasks = load_tasks(TASKS_DIR)
+
+    asking = {t.id for t in tasks if "eval-duplex.ifc" in t.prompt}
+    uploading = {t.id for t in tasks if t.needs_eval_duplex}
+
+    assert asking
+    assert uploading == asking
+
+
+def test_eval_duplex_holds_the_ids_the_tasks_expect():
+    fixture = (FIXTURE_DIR / "eval-duplex.ifc").read_text()
+    by_id = {task.id: task for task in load_tasks(TASKS_DIR)}
+
+    for task_id in ("count-fire-doors-on-level-3", "isolate-the-doors"):
+        for global_id in by_id[task_id].args["ids"]:
+            assert f"IFCDOOR('{global_id}'" in fixture, global_id
 
 
 def test_a_task_must_expect_an_action():
@@ -296,7 +324,10 @@ def test_a_perfect_answer_to_every_task_aggregates_to_one():
     tasks = load_tasks(TASKS_DIR)
     results = []
     for task in tasks:
-        call = {"action": "run", "name": task.name, "args": dict(task.args)}
+        if task.tool == VIEWER_CONTROL_TOOL:
+            call = {"action": "run", "name": task.name, "args": dict(task.args)}
+        else:
+            call = {"action": task.action, **task.args}
         results.append(score_calls(task, [call], SNAPSHOT))
 
     assert aggregate(results)["score"] == 1.0
@@ -336,6 +367,43 @@ def test_only_viewer_control_calls_are_captured():
     assert sent == {"system_prompt": "a system prompt", "message": "hide the parcels layer"}
     # a change is not answered, so the prompt was the only message
     assert len(route.calls) == 1
+
+
+def test_a_task_naming_another_tool_scores_that_tools_calls():
+    by_id = {task.id: task for task in load_tasks(TASKS_DIR)}
+    task = by_id["total-wall-length-per-storey"]
+    arguments = {
+        "asset_id": "tower",
+        "action": "aggregate",
+        "group_by": "@storey",
+        "property_keys": ["Qto_WallBaseQuantities.Length"],
+    }
+    body = _ndjson(
+        {"kind": "tool_call", "name": "viewer_control", "args": '{"action": "run"}'},
+        {"kind": "tool_call", "name": "query_elements", "args": json.dumps(arguments)},
+        {"kind": "done"},
+    )
+    with respx.mock(base_url=viewer_runner.runner.SIBYL) as sibyl:
+        sibyl.post("/runs").respond(200, content=body)
+        calls = capture_calls(
+            task.prompt,
+            {"system_prompt": "a system prompt"},
+            CATALOGUE,
+            READS_RESULTS,
+            tool=task.tool,
+        )
+
+    assert calls == [arguments]
+    assert score_calls(task, calls, SNAPSHOT).score == 1.0
+
+
+def test_a_task_naming_another_tool_reports_that_tool_as_missing():
+    by_id = {task.id: task for task in load_tasks(TASKS_DIR)}
+
+    result = score_calls(by_id["total-wall-length-per-storey"], [], SNAPSHOT)
+
+    assert result.score == 0.0
+    assert result.failures[0].detail == "no query_elements call"
 
 
 def test_a_call_whose_arguments_will_not_parse_is_dropped():
@@ -501,3 +569,148 @@ def test_a_sweep_that_cannot_read_the_profile_sends_no_field(unpinned):
         _capture("hide the parcels layer")
 
     assert "profile" not in json.loads(route.calls.last.request.content)
+
+
+# ── element ids, given or chosen by a filter ─────────────────────────────
+
+TASKS_BY_ID = {task.id: task for task in load_tasks(TASKS_DIR)}
+DOORS = TASKS_BY_ID["isolate-the-doors"].args["ids"]
+FIRE_DOORS_ON_LEVEL_3 = TASKS_BY_ID["count-fire-doors-on-level-3"].args["ids"]
+ELEMENTS_ROUTE = f"{viewer_runner.TILETOPIA}/v1/assets/duplex/elements"
+DOOR_FILTER = {"@classFullName": "IfcDoor"}
+
+
+def _element_page(ids, continuation_token=None):
+    location = {"center": {"longitude": 7.25, "latitude": 46.75, "height": 1.0}, "radius": 1.0}
+    page = {
+        "items": [
+            {"id": global_id, "label": global_id, "location": location, "ifcClass": "IfcDoor", "storey": "Level 1"}
+            for global_id in ids
+        ],
+        "total": len(DOORS),
+    }
+    if continuation_token is not None:
+        page["continuationToken"] = continuation_token
+    return page
+
+
+def test_ids_in_another_order_pass():
+    call = run_call("tileset.isolate_elements", ids=list(reversed(DOORS)))
+
+    assert score_calls(TASKS_BY_ID["isolate-the-doors"], [call], SNAPSHOT).score == 1.0
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [DOORS[1:], DOORS + ["1EvalWall0000000000001"], DOORS + DOORS[:1]],
+    ids=["missing", "extra", "repeated"],
+)
+def test_ids_that_are_not_the_same_set_fail(ids):
+    call = run_call("tileset.isolate_elements", ids=ids)
+
+    result = score_calls(TASKS_BY_ID["isolate-the-doors"], [call], SNAPSHOT)
+
+    assert [c.name for c in result.failures] == [f"ids = {DOORS}"]
+
+
+def test_a_task_expecting_a_repeated_id_is_refused():
+    with pytest.raises(ValueError, match="repeats"):
+        ViewerTask(
+            {
+                "id": "repeated",
+                "prompt": "hide it twice",
+                "expect": {
+                    "action": "run",
+                    "name": "tileset.hide_elements",
+                    "args": {"ids": ["a", "a"]},
+                },
+            }
+        )
+
+
+def test_a_filter_scores_as_the_ids_tiletopia_resolves_it_to(respx_mock):
+    route = respx_mock.get(ELEMENTS_ROUTE).mock(
+        side_effect=[
+            httpx.Response(200, json=_element_page(DOORS[:4], continuation_token="4")),
+            httpx.Response(200, json=_element_page(DOORS[4:])),
+        ]
+    )
+    call = run_call("tileset.isolate_elements", filter=DOOR_FILTER)
+
+    calls, result = resolve_and_score(TASKS_BY_ID["isolate-the-doors"], [call], SNAPSHOT, "duplex")
+
+    assert result.score == 1.0
+    assert calls[0]["args"]["ids"] == DOORS
+    sent = [call.request.url.params for call in route.calls]
+    assert [json.loads(parameters["filter"]) for parameters in sent] == [DOOR_FILTER, DOOR_FILTER]
+    assert sent[1]["continuationToken"] == "4"
+
+
+def test_elements_without_a_mesh_are_left_out_as_the_viewer_leaves_them(respx_mock):
+    page = _element_page(DOORS)
+    del page["items"][0]["location"]
+    respx_mock.get(ELEMENTS_ROUTE).respond(200, json=page)
+    call = run_call("tileset.isolate_elements", filter=DOOR_FILTER)
+
+    calls, _ = resolve_and_score(TASKS_BY_ID["isolate-the-doors"], [call], SNAPSHOT, "duplex")
+
+    assert calls[0]["args"]["ids"] == DOORS[1:]
+
+
+def test_a_filter_that_resolves_to_the_wrong_set_fails(respx_mock):
+    respx_mock.get(ELEMENTS_ROUTE).respond(200, json=_element_page(FIRE_DOORS_ON_LEVEL_3[:1]))
+    call = run_call("tileset.select_elements", filter={"@storey": "Level 3"})
+
+    _, result = resolve_and_score(
+        TASKS_BY_ID["count-fire-doors-on-level-3"], [call], SNAPSHOT, "duplex"
+    )
+
+    assert [c.name for c in result.failures] == [f"ids = {FIRE_DOORS_ON_LEVEL_3}"]
+
+
+def test_a_failed_resolution_request_fails_the_task(respx_mock):
+    respx_mock.get(ELEMENTS_ROUTE).respond(500, text="the store is locked")
+    calls = [
+        run_call("tileset.isolate_elements", ids=DOORS),
+        run_call("tileset.isolate_elements", filter=DOOR_FILTER),
+    ]
+
+    _, result = resolve_and_score(TASKS_BY_ID["isolate-the-doors"], calls, SNAPSHOT, "duplex")
+
+    assert result.score == 0.0
+    assert [c.name for c in result.failures] == ["resolves the filter through tiletopia"]
+    assert "500" in result.failures[0].detail
+
+
+def test_a_filter_on_a_task_with_no_upload_fails_it():
+    call = run_call("tileset.hide_elements", filter=DOOR_FILTER)
+
+    _, result = resolve_and_score(TASKS_BY_ID["hide-one-element"], [call], SNAPSHOT, None)
+
+    assert result.score == 0.0
+
+
+def test_a_filter_sent_with_ids_is_refused_as_the_viewer_refuses_it(respx_mock):
+    call = run_call("tileset.isolate_elements", filter=DOOR_FILTER, ids=DOORS)
+
+    _, result = resolve_and_score(TASKS_BY_ID["isolate-the-doors"], [call], SNAPSHOT, "duplex")
+
+    assert [c.name for c in result.failures] == [f"ids = {DOORS}"]
+
+
+def test_a_replay_scores_the_resolved_ids_with_no_request(respx_mock, tmp_path):
+    route = respx_mock.get(ELEMENTS_ROUTE).respond(200, json=_element_page(DOORS))
+    task = TASKS_BY_ID["isolate-the-doors"]
+    calls, result = resolve_and_score(
+        task, [run_call("tileset.isolate_elements", filter=DOOR_FILTER)], SNAPSHOT, "duplex"
+    )
+    recording = tmp_path / "recording.json"
+    write_recording(recording, "a test", "local:some-model", "some-model", {task.id: (calls, result)})
+    requests_before_replay = route.call_count
+
+    entries = json.loads(recording.read_text())["tasks"]
+    [(entry, replayed)] = replay_recording(entries, [task], SNAPSHOT)
+
+    assert entry["expected_pass"] is True
+    assert replayed.score == 1.0
+    assert route.call_count == requests_before_replay

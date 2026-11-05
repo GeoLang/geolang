@@ -2,7 +2,7 @@
 
 sibyl gates `/runs` and `/sessions` behind a platform JWT, so a harness talking
 to it directly needs one of its own the way viewtopia's scripts do. Claims are
-`{sub, exp}` with no `aud`, which is what every platform service decodes, and
+`{sub, exp, role}` with no `aud`, which is what every platform service decodes, and
 none of the per-door markers (`token_use`, `geolang_use`, `agora_use`) sibyl
 refuses.
 
@@ -31,7 +31,12 @@ def bearer_token() -> str:
     secret = os.environ.get(SECRET_ENV, "").strip()
     if not secret:
         return ""
-    claims = {"sub": SUBJECT, "exp": int(time.time()) + TOKEN_LIFETIME_SECONDS}
+    # tiletopia uploads need editor, and geolang delegates no tiletopia read from a token without a role
+    claims = {
+        "sub": SUBJECT,
+        "exp": int(time.time()) + TOKEN_LIFETIME_SECONDS,
+        "role": "editor",
+    }
     return jwt.encode(claims, secret, algorithm="HS256")
 
 

@@ -29,7 +29,7 @@ class PtolemyQueryArgs(BaseModel):
     max_lat: Optional[float] = None
     limit: int = Field(1000, description="Most features to fetch.")
     output_filename: Optional[str] = Field(
-        None, description="Output name, no extension. Auto-generated if omitted."
+        None, description="Output name, no extension."
     )
 
 

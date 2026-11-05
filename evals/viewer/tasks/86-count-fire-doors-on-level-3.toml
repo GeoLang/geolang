@@ -1,0 +1,9 @@
+id = "count-fire-doors-on-level-3"
+prompt = "how many fire doors are on level 3 of eval-duplex.ifc? select them in the viewer"
+notes = "These two ids come only from a filter on the fire rating and the storey, sent to query_elements or to the action, so they check the filter. Ids score in any order. The count in the reply is not scored."
+needs_eval_duplex = true
+
+[expect]
+action = "run"
+name = "tileset.select_elements"
+args = { ids = ["1EvalDoorL3Fire0000001", "1EvalDoorL3Fire0000002"] }

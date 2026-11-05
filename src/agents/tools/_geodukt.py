@@ -122,8 +122,6 @@ def _prefix_into_caller(argument: str, value: str, root_name: str) -> str:
 
 
 def confine_workflow_path(argument: str, value: str, *, sink: bool) -> str:
-    """geodukt's cwd is EXEC_DIR and it has no confinement of its own, so
-    outputs/foo.gpkg would land in the shared parent."""
     if not value:
         raise PathRefused(f"{argument} has no path")
     if ".." in Path(value).parts:
@@ -141,6 +139,7 @@ def confine_workflow_path(argument: str, value: str, *, sink: bool) -> str:
             f"or in a natural earth set, not an absolute path: '{value}'"
         )
     parts = Path(value).parts
+    # geodukt opens a relative path from its working directory and adds no caller directory
     if parts and parts[0] in ("outputs", "user_data"):
         return _prefix_into_caller(argument, value, parts[0])
     if sink:

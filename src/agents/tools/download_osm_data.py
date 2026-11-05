@@ -59,7 +59,7 @@ class DownloadOSMDataArgs(BaseModel):
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension. Auto-generated if omitted.",
+        description="Output name, no extension.",
     )
 
 

@@ -51,6 +51,9 @@ SWEEP_PLACE = "Monaco"
 # asset_readings is exercised as far as agora's answer about a document that is
 # not there
 SWEEP_DOCUMENT_ID = "00000000-0000-4000-8000-000000000000"
+# no stack the sweep runs against has an ifc model, so query_elements is exercised
+# as far as tiletopia's answer about an asset that is not there
+SWEEP_MISSING_ASSET_ID = "00000000-0000-4000-8000-000000000001"
 SWEEP_CENTER_LON = 7.4225
 SWEEP_CENTER_LAT = 43.7345
 
@@ -260,6 +263,9 @@ SWEEP_ARGUMENTS: dict[str, ToolSample] = {
         offline=True,
     ),
     "list_tilesets": ToolSample(args={"category": "terrain"}),
+    "query_elements": ToolSample(
+        args={"asset_id": SWEEP_MISSING_ASSET_ID, "action": "properties"}
+    ),
     "ptolemy_query": ToolSample(args={"action": "list_datasets"}),
     "asset_readings": ToolSample(args={"document_id": SWEEP_DOCUMENT_ID}),
     "list_workflow_operations": ToolSample(),

@@ -114,7 +114,7 @@ class AssessEnvironmentalRiskArgs(BaseModel):
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension. Auto-generated if omitted.",
+        description="Output name, no extension.",
     )
 
 
@@ -132,8 +132,7 @@ def assess_environmental_risk(
 
     Returns the scores and saves the assessment area as a polygon GPKG carrying
     each score, readable per feature in the Feature Info panel (Inspect on the
-    toolbar). Use this when the user asks about flood risk, environmental
-    suitability, pollution, or green space for a location.
+    toolbar).
     """
     import time
     import traceback

@@ -1,0 +1,9 @@
+id = "total-wall-length-per-storey"
+prompt = "what is the total wall length per storey in eval-duplex.ifc?"
+notes = "Scores the query_elements call, since nothing goes to the viewer. Its filter and the figures in the reply are not scored."
+needs_eval_duplex = true
+tool = "query_elements"
+
+[expect]
+action = "aggregate"
+args = { group_by = "@storey", property_keys = ["Qto_WallBaseQuantities.Length"] }

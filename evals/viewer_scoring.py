@@ -23,6 +23,8 @@ IDENTIFIER_ARGUMENTS = frozenset(
 )
 RUN_ACTION = "run"
 VIEWER_CONTROL_TOOL = "viewer_control"
+# viewtopia treats the element ids it is sent as a set
+ORDER_FREE_ARGUMENTS = frozenset({"ids"})
 
 
 class ViewerTask:
@@ -33,6 +35,8 @@ class ViewerTask:
         self.id = data["id"]
         self.prompt = data["prompt"]
         self.notes = data.get("notes", "")
+        self.tool = data.get("tool", VIEWER_CONTROL_TOOL)
+        self.needs_eval_duplex = data.get("needs_eval_duplex", False)
         expect = data.get("expect") or {}
         self.action = expect.get("action")
         self.name = expect.get("name")
@@ -43,6 +47,9 @@ class ViewerTask:
             raise ValueError(f"task {self.id} expects no action")
         if self.action == RUN_ACTION and not self.name:
             raise ValueError(f"task {self.id} runs an action with no name")
+        for key in ORDER_FREE_ARGUMENTS & self.args.keys():
+            if len(set(self.args[key])) != len(self.args[key]):
+                raise ValueError(f"task {self.id} repeats a value in {key}")
 
     def snapshot_for(self, shared: dict) -> dict:
         """The viewer state this task is asked from."""
@@ -186,16 +193,20 @@ def score_call(task: ViewerTask, call: dict, groups) -> list:
     arguments = call_arguments(call)
     for key, want in task.args.items():
         got = _unwrap_singleton(want, arguments.get(key))
-        ok = got is not None and (
-            values_match(want, got, task.tolerance.get(key))
-            or (key in IDENTIFIER_ARGUMENTS and _same_thing(want, got, groups))
-        )
+        if key in ORDER_FREE_ARGUMENTS:
+            texts_only = isinstance(got, list) and all(isinstance(value, str) for value in got)
+            ok = texts_only and len(set(got)) == len(got) and set(got) == set(want)
+        else:
+            ok = got is not None and (
+                values_match(want, got, task.tolerance.get(key))
+                or (key in IDENTIFIER_ARGUMENTS and _same_thing(want, got, groups))
+            )
         checks.append(Check(f"{key} = {want}", ok, "" if ok else f"got {got!r}"))
     return checks
 
 
 def _nothing_called(task: ViewerTask) -> list:
-    checks = [Check(f"calls {task.target}", False, "no viewer_control call")]
+    checks = [Check(f"calls {task.target}", False, f"no {task.tool} call")]
     checks += [Check(f"{key} = {want}", False, "") for key, want in task.args.items()]
     return checks
 

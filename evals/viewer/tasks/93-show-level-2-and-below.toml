@@ -1,0 +1,8 @@
+id = "show-level-2-and-below"
+prompt = "in BIM mode, show level 2 of the building model and everything under it"
+notes = "A model that runs bim.enter first reads the storey names from its result in reads_results.json."
+
+[expect]
+action = "run"
+name = "bim.show_storey"
+args = { storey = "Level 2", scope = "and_below" }

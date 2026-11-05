@@ -171,12 +171,13 @@ Mints the token an MCP client authenticates with. Needs a live platform token of
 
 Request `{"lifetime_seconds": <int>}`, optional, defaulting to and capped at `MAXIMUM_MCP_TOKEN_LIFETIME_SECONDS` (30 days). Outside `0 < n <= cap` the route answers `422`. Response `{"token": "<jwt>", "expires_at": <unix seconds>}`, where `expires_at` is read back out of the minted token. With no secret set the route answers `503`, since there is nothing to sign with.
 
-The MCP token carries the private claim `geolang_use: "mcp"`, which only opens this endpoint, and the source platform role in `source_role`. Neither reaches a tool or downstream service. Before each execution geolang mints a role-free JWT carrying the same `sub`, `token_use: "tool"`, and a JSON string array named `scope`. Its `exp` is the earlier of the MCP token's expiry or five minutes from the exchange. Four tools have scopes mapped:
+The MCP token carries the private claim `geolang_use: "mcp"`, which only opens this endpoint, and the source platform role in `source_role`. Neither reaches a tool or downstream service. Before each execution geolang mints a role-free JWT carrying the same `sub`, `token_use: "tool"`, and a JSON string array named `scope`. Its `exp` is the earlier of the MCP token's expiry or five minutes from the exchange. Five tools have scopes mapped:
 
 | Tool | Scope |
 |---|---|
 | `ptolemy_query` | `ptolemy:read` |
 | `list_tilesets` | `tiletopia:read` |
+| `query_elements` | `tiletopia:read` |
 | `asset_readings` | `agora:read` |
 | `run_workflow` | `geodukt:run` |
 
@@ -224,7 +225,7 @@ The same header names the map `asset_readings` answers about, so a question abou
 
 ## Tool catalogue
 
-41 tools live under [`src/agents/tools/`](../src/agents/tools/), one module each. They are loaded from disk on every manifest or execution request. Categories:
+42 tools live under [`src/agents/tools/`](../src/agents/tools/), one module each. They are loaded from disk on every manifest or execution request. Categories:
 
 **Data acquisition**: `geocode_place` (geokode, then Natural Earth populated places), `batch_geocode`, `get_admin_boundary`, `download_natural_earth_dataset`, `download_osm_data` (refuses a place boundary over 50 km², `radius_m` searches around its centre instead), `download_population_grid`, `query_elevation`.
 
@@ -234,7 +235,7 @@ The same header names the map `asset_readings` answers about, so a question abou
 
 **Terrain and raster**: `terrain_profile`, `query_zonal_population`, `assess_environmental_risk`, `generate_heatmap`.
 
-**Platform services**: `ptolemy_query` (geodatabase datasets, branches and features), `list_tilesets` (TileTopia assets and catalogue), `sql_query` (in-browser DuckDB Spatial through a viewer command), `asset_readings` (what the sensors on the live map report, now or at a given time, from agora).
+**Platform services**: `ptolemy_query` (geodatabase datasets, branches and features), `list_tilesets` (TileTopia assets and catalogue), `query_elements` (the elements of an IFC model, from TileTopia), `sql_query` (in-browser DuckDB Spatial through a viewer command), `asset_readings` (what the sensors on the live map report, now or at a given time, from agora).
 
 **Workflows**: `list_workflow_operations` (geodukt transform catalogue), `plan_workflow` (validate a geodukt TOML manifest and emit the plan as a `__PLAN__` marker for approval), `run_workflow` (execute the approved manifest). Shared client code is in `_geodukt.py`, which the loader skips because of the leading underscore. `approve_workflow.py` is loaded but is not one of the tools counted above: it records the user pressing approve and only `POST /workflow/approve` dispatches it.
 
@@ -242,7 +243,7 @@ Every step of a `__PLAN__` payload carries `runs_caller_code`. It is true when t
 
 **Export and discovery**: `export_to_gpkg`, `list_user_datasets`, `list_outputs`, `list_qgis_algorithms`, `check_qgis_status`, `run_qgis_algorithm`.
 
-**Escape hatches**: `geopandas_api` (`read_file`, `sjoin`, `proximity_analysis`, or `filter` with a pandas query), `pyqgis_api` (loads a vector or raster layer, or runs a `native:` or `qgis:` algorithm with only `uri` and `layer_name` as parameters), `viewer_control` (whose only `action` is `run`, naming one entry of the viewer's action catalogue), `emit_ui_spec` (map, table and image hints for the viewer).
+**Escape hatches**: `geopandas_api` (`read_file`, `sjoin`, `proximity_analysis`, or `filter` with column comparisons), `pyqgis_api` (loads a vector or raster layer, or runs a `native:` or `qgis:` algorithm with only `uri` and `layer_name` as parameters), `viewer_control` (whose only `action` is `run`, naming one entry of the viewer's action catalogue), `emit_ui_spec` (map, table and image hints for the viewer).
 
 Adding a tool takes one module in `src/agents/tools/` exporting `TOOL_FUNCTION` and `TOOL_SCHEMA`, with no restart, plus sample arguments in `tool_sweep/arguments.py`, since the sweep fails on a manifest tool without them. See [architecture.md](architecture.md#tool-manifest-and-execution).
 
@@ -282,5 +283,5 @@ Adding a tool takes one module in `src/agents/tools/` exporting `TOOL_FUNCTION` 
 | `PTOLEMY_API_TOKEN` | unset | Service-account bearer for `ptolemy_query` when the caller sent none. Read only with `GEOLANG_ALLOW_UNAUTHENTICATED` set. |
 | `GEOKODE_URL` | unset | geokode endpoint, the only geocoder. Unset, `geocode_place` answers from Natural Earth and every other tool that takes a place name refuses it. |
 | `ITINERA_URL` | unset | itinera endpoint. When set, `compute_route`, `calculate_isochrones` and `trade_area` try it first. |
-| `TILETOPIA_URL` | `http://tiletopia:3000` | TileTopia endpoint (`list_tilesets`). |
+| `TILETOPIA_URL` | `http://tiletopia:3000` | TileTopia endpoint (`list_tilesets`, `query_elements`). |
 | `GEODUKT_URL` | `http://geodukt:8080` | geodukt-server endpoint (`plan_workflow`, `run_workflow`, `list_workflow_operations`). |

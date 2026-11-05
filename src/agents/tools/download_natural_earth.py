@@ -29,7 +29,7 @@ class DownloadNaturalEarthArgs(BaseModel):
     filter_query: Optional[str] = Field(
         None,
         description=(
-            "pandas query expression cutting the dataset to a subset, written "
+            "Column comparisons cutting the dataset to a subset, written "
             "literally, e.g. CONTINENT == 'Europe', REGION_UN == 'Americas', "
             "SUBREGION == 'Northern Europe'. Set it whenever the user asks for a "
             "regional subset: the output is then a GPKG of just those features."

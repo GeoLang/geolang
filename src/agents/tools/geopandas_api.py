@@ -20,7 +20,7 @@ class GeopandasArgs(BaseModel):
     )
     filter_query: Optional[str] = Field(
         None,
-        description="pandas query for filter, e.g. CONTINENT == 'Europe'",
+        description="Column comparisons for filter, e.g. CONTINENT == 'Europe'",
     )
     dataset_path: Optional[str] = Field(
         None,

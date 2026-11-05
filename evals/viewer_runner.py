@@ -9,18 +9,24 @@ to sibyl exactly the way `/chat/agui` sends the live ones, so what the model is
 told here is what it is told in the viewer. A call the viewer would refuse, and
 a read action's result, go back as the next user message the way the viewer
 sends them, from evals/viewer/reads_results.json. geodukt is not involved: this
-eval only reads viewer_control calls, so an unreachable geodukt does not skip it.
+eval only reads calls of the tool a task names, viewer_control unless it says
+otherwise, so an unreachable geodukt does not skip it.
 """
 
 import argparse
 import json
 import os
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
+
+import httpx
 
 
 from evals import runner
+from evals.platform_token import auth_headers, bearer_token
 from evals.runner import (
     active_profile,
     active_session_id,
@@ -35,13 +41,21 @@ from evals.runner import (
     sibyl_refuses_the_token,
     start_eval_session,
 )
-from evals.scoring import TaskSamples, aggregate
+from evals.scoring import Check, Result, TaskSamples, aggregate
 from evals.viewer_replies import MAXIMUM_FOLLOW_UPS, pending_reply
-from evals.viewer_scoring import VIEWER_CONTROL_TOOL, load_tasks, score_calls
+from evals.viewer_scoring import (
+    RUN_ACTION,
+    VIEWER_CONTROL_TOOL,
+    call_action,
+    call_arguments,
+    load_tasks,
+    score_calls,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURE_DIR = REPO_ROOT / "evals" / "viewer"
 REPORT_TITLE = "Viewer eval"
+TILETOPIA = os.environ.get("NL_EVAL_TILETOPIA", "http://localhost:3100")
 
 
 def viewer_skip_reason(allow_cloud: bool, profile_id: str = "") -> str:
@@ -58,8 +72,8 @@ def viewer_skip_reason(allow_cloud: bool, profile_id: str = "") -> str:
     return ""
 
 
-def turn_calls(message: str, request: dict, transcript, label: str) -> list:
-    """Every viewer_control call of one turn, arguments decoded.
+def turn_calls(message: str, request: dict, transcript, label: str, tool: str) -> list:
+    """Every call of the scored tool in one turn, arguments decoded.
 
     `request` is the run body less its message: the system prompt, and the
     tools the catalogue supersedes.
@@ -77,7 +91,7 @@ def turn_calls(message: str, request: dict, transcript, label: str) -> list:
             transcript.flush()
         if event.get("kind") != "tool_call":
             continue
-        if str(event.get("name") or "") != VIEWER_CONTROL_TOOL:
+        if str(event.get("name") or "") != tool:
             continue
         try:
             arguments = json.loads(str(event.get("args") or ""))
@@ -95,22 +109,23 @@ def capture_calls(
     reads_results: dict,
     transcript=None,
     label: str = "",
+    tool: str = VIEWER_CONTROL_TOOL,
 ) -> list:
-    """Every viewer_control call the prompt drew, over the whole reply loop.
+    """Every call of the scored tool the prompt drew, over the whole reply loop.
 
     The viewer answers a failed call and a read action's result as the next user
     message, and the model carries on from there, so scoring only the first turn
     scores a conversation the viewer never has. Each reply goes into the same
     session as its own message, at most twice, as the viewer sends them.
     """
-    calls = turn_calls(prompt, request, transcript, label)
+    calls = turn_calls(prompt, request, transcript, label, tool)
     every_call = list(calls)
     for _ in range(MAXIMUM_FOLLOW_UPS):
         reply = pending_reply(calls, catalogue, reads_results)
         if reply is None:
             break
         print(f"  follow-up: {reply}", file=sys.stderr)
-        calls = turn_calls(reply, request, transcript, label)
+        calls = turn_calls(reply, request, transcript, label, tool)
         every_call += calls
     return every_call
 
@@ -167,7 +182,80 @@ def run_request(snapshot: dict, catalogue: list) -> dict:
     return run_fields({"viewer": snapshot, "actions": catalogue})
 
 
-def run_against_the_stack(args, tasks: list, snapshot: dict) -> tuple:
+ELEMENT_ACTIONS = frozenset(
+    {"tileset.select_elements", "tileset.isolate_elements", "tileset.hide_elements"}
+)
+# viewtopia's LARGEST_PAGE, which is also tiletopia's largest top
+ELEMENT_PAGE_SIZE = 1000
+# tiletopia stops a query at ten seconds
+ELEMENT_REQUEST_TIMEOUT_SECONDS = 15
+
+
+class ElementFilterNotResolved(Exception):
+    pass
+
+
+def filter_ids(element_filter, asset_id: str) -> list:
+    url = f"{TILETOPIA}/v1/assets/{quote(asset_id, safe='')}/elements"
+    ids = []
+    continuation_token = None
+    while True:
+        parameters = {"filter": json.dumps(element_filter), "top": ELEMENT_PAGE_SIZE}
+        if continuation_token is not None:
+            parameters["continuationToken"] = continuation_token
+        try:
+            response = httpx.get(
+                url,
+                params=parameters,
+                headers=auth_headers(),
+                timeout=ELEMENT_REQUEST_TIMEOUT_SECONDS,
+            )
+        except httpx.HTTPError as error:
+            raise ElementFilterNotResolved(f"tiletopia was not reached: {error}") from error
+        if response.status_code != 200:
+            raise ElementFilterNotResolved(
+                f"tiletopia answered {response.status_code}: {response.text}"
+            )
+        page = response.json()
+        # viewtopia acts only on elements with a mesh, and only those have a location
+        ids += [item["id"] for item in page["items"] if "location" in item]
+        continuation_token = page.get("continuationToken")
+        if continuation_token is None:
+            return ids
+
+
+def resolved_call(call: dict, asset_id: str | None) -> dict:
+    arguments = call_arguments(call)
+    chooses_elements = call_action(call) == RUN_ACTION and call.get("name") in ELEMENT_ACTIONS
+    if not chooses_elements or arguments.get("filter") is None:
+        return call
+    element_filter = arguments.pop("filter")
+    # viewtopia refuses a filter sent with ids or with clear
+    if "ids" in arguments or arguments.get("clear"):
+        arguments.pop("ids", None)
+        return {"action": RUN_ACTION, "name": call["name"], "args": arguments, "filter_sent": element_filter}
+    if asset_id is None:
+        raise ElementFilterNotResolved("this task uploads no IFC model to resolve a filter against")
+    return {
+        "action": RUN_ACTION,
+        "name": call["name"],
+        "args": {**arguments, "ids": filter_ids(element_filter, asset_id)},
+        "filter_sent": element_filter,
+    }
+
+
+def resolve_and_score(task, calls: list, snapshot: dict, asset_id: str | None) -> tuple:
+    try:
+        resolved = [resolved_call(call, asset_id) for call in calls]
+    except ElementFilterNotResolved as error:
+        failure = Check("resolves the filter through tiletopia", False, str(error))
+        return calls, Result(task.id, [failure])
+    return resolved, score_calls(task, resolved, snapshot)
+
+
+def run_against_the_stack(
+    args, tasks: list, snapshot: dict, eval_duplex_asset_id: str | None
+) -> tuple:
     """(one TaskSamples per task, {task id: (calls, first run's score)})."""
     catalogue = load_fixture(args.catalogue)
     reads_results = load_fixture(args.reads_results)
@@ -202,8 +290,10 @@ def run_against_the_stack(args, tasks: list, snapshot: dict) -> tuple:
                     reads_results,
                     transcript,
                     f"{task.id} {run}/{args.repeat}",
+                    task.tool,
                 )
-                result = score_calls(task, calls, task_snapshot)
+                asset_id = eval_duplex_asset_id if task.needs_eval_duplex else None
+                calls, result = resolve_and_score(task, calls, task_snapshot, asset_id)
                 if run == 1:
                     captured[task.id] = (calls, result)
                 samples.append(result)
@@ -302,10 +392,23 @@ def main(argv=None) -> int:
         if reason:
             print(f"SKIP: {reason}")
             return 0
+        eval_duplex_asset_id = None
+        if any(task.needs_eval_duplex for task in tasks):
+            upload = subprocess.run(
+                ["bash", str(FIXTURE_DIR / "upload-eval-duplex.sh")],
+                env={**os.environ, "EVAL_TILETOPIA_URL": TILETOPIA, "EVAL_TOKEN": bearer_token()},
+                stdout=subprocess.PIPE,
+                text=True,
+                check=True,
+            )
+            eval_duplex_asset_id = upload.stdout.strip()
+            print(f"eval-duplex.ifc is asset {eval_duplex_asset_id}", file=sys.stderr)
         profile, model, _ = (
             pin_profile(args.profile) if args.profile else pin_active_profile()
         )
-        results, captured = run_against_the_stack(args, tasks, snapshot)
+        results, captured = run_against_the_stack(
+            args, tasks, snapshot, eval_duplex_asset_id
+        )
         mode = "stack"
         if args.record:
             write_recording(

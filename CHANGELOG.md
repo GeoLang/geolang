@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-11-05: `viewer_control` accepts a `/tiles/` path on the viewer's origin,
+  in `url` or `args.url`, so a line from `list_tilesets` runs. A path with a
+  backslash, a percent escape, a query, an empty segment or a `.` or `..` segment
+  is refused, and so is every other relative path. `list_tilesets` names an
+  action only on a ready row, and its imagery line carries the required
+  `layer_name`. The viewer eval suite gains a task with a `/tiles/` url.
+- 2026-11-05: `list_tilesets` names the viewer action and arguments per asset
+  type: the XYZ tile template and `data.add_service` for imagery, the asset id
+  and `terrain.set_asset` for DEM terrain, and `tileset.json` only for point
+  clouds, models and vectors. The system prompt sends imagery questions to
+  `list_tilesets` too, and tells the model to run the viewer action named on the
+  chosen asset's line. The viewer eval catalogue gains `terrain.set_asset`, with
+  a task for each new path.
+- 2026-11-04: the `filter_query` descriptions on `geopandas_api` and
+  `download_natural_earth` say column comparisons instead of a pandas query,
+  matching `attribute_filter_mask`. This text is sent to the model through
+  `GET /tools` and MCP. `docs/DESIGN.md` now gives
+  what a token holder can reach per deployment.
 - 2026-11-03: a tool run in the executor stops when its caller disconnects,
   instead of holding its slot until the 840 s worker timeout. `/run/{name}`,
   `/tools/{name}`, `/workflow/approve` and the MCP endpoint watch for
@@ -19,6 +37,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pyogrio.read_info` instead of reading every row, which `rows=0` still did.
 
 ### Added
+- 2026-11-05: `query_elements`, a tool over tiletopia's element API for IFC
+  models: property keys, list with a filter, search, aggregate with group-by, and
+  one element's properties. Answers are bounded and report what they left out,
+  and tiletopia's filter errors reach the model unchanged. `list_tilesets` names
+  it and the `tileset.*` element actions on an IFC model's line. A viewer eval
+  task can name another tool to score with a top-level `tool` field, and tasks
+  86 to 90 cover the element tool and actions. To stay under the manifest byte
+  cap, 22 `output_filename` descriptions lose "Auto-generated if omitted", and
+  `sql_query` and `assess_environmental_risk` lose sentences the system prompt
+  also carries.
+- 2026-11-05: the viewer eval uploads `eval-duplex.ifc` to tiletopia before a
+  live run of tasks 86 to 88, or reuses a finished upload, through
+  `evals/viewer/upload-eval-duplex.sh`. The file and its generator are under
+  `evals/viewer/`. The minted eval token carries the editor role, which tiletopia
+  needs for the upload and geolang needs to delegate tiletopia reads. The eval
+  catalogue is recopied from viewtopia: the element actions take `ids` or
+  `filter`, `layer` and `clear`, `tileset.section` takes `on`, `axis`,
+  `position` and `flip`, and `bim.enter`, `bim.leave` and `bim.show_storey` are
+  new, with tasks 92 to 94 and their result texts.
+- 2026-11-05: viewer eval tasks score `ids` as a set, so order no longer counts
+  and a repeated id fails. A live run resolves an element action's `filter`
+  into ids through tiletopia's element list route and records them, so replay
+  stays offline. A failed resolution request fails the task.
 - 2026-10-19: `score_sites` and `trade_area` rows carry `feature_id` when their
   sites come from a ptolemy layer. `ptolemy_query` export keeps each feature's
   id as `ptolemy_id`, the way `query_bbox` already did, and `resolve_sites`

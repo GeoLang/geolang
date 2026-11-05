@@ -34,6 +34,7 @@ def test_the_secret_mints_a_token_every_platform_service_decodes(monkeypatch):
 
     assert claims["sub"] == "geolang-evals"
     assert claims["exp"] > time.time()
+    assert claims["role"] == "editor"
     # sibyl validates with the platform default, which refuses an aud, and
     # refuses a token minted for another service's door
     assert "aud" not in claims

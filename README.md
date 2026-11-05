@@ -1,6 +1,6 @@
 # GeoLang
 
-GeoLang is the geospatial tool service of the GeoLang platform: a FastAPI app that serves 41 geospatial tools, runs them, and streams chat runs to ViewTopia as AG-UI events. The agent loop runs in [sibyl](https://github.com/GeoLang/sibyl), a separate Rust service. geolang serves sibyl the tool manifest at `GET /tools`, runs each call at `POST /tools/{name}`, and supplies the system prompt and the viewer protocol.
+GeoLang is the geospatial tool service of the GeoLang platform: a FastAPI app that serves 42 geospatial tools, runs them, and streams chat runs to ViewTopia as AG-UI events. The agent loop runs in [sibyl](https://github.com/GeoLang/sibyl), a separate Rust service. geolang serves sibyl the tool manifest at `GET /tools`, runs each call at `POST /tools/{name}`, and supplies the system prompt and the viewer protocol.
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -89,7 +89,7 @@ uv run --with pytest --with httpx python -m pytest tests/test_nl_evals.py -v
 
 The site selection prompts upload a candidate sites CSV through `POST /upload` first, so that route has to accept the token the evals present.
 
-The evals and the eval runners below find their token in `NL_EVAL_TOKEN`, or mint one from `PLATFORM_JWT_SECRET`. With neither they send no token, which only works against a stack started with the gates off. `NL_EVAL_GEOLANG` and `NL_EVAL_SIBYL` override `http://localhost:8080` and `http://localhost:8090`.
+The evals and the eval runners below find their token in `NL_EVAL_TOKEN`, or mint one from `PLATFORM_JWT_SECRET`. With neither they send no token, which only works against a stack started with the gates off. `NL_EVAL_GEOLANG` and `NL_EVAL_SIBYL` override `http://localhost:8080` and `http://localhost:8090`. The viewer eval also uploads an IFC fixture to tiletopia at `NL_EVAL_TILETOPIA`, `http://localhost:3100` by default, which needs a token with the editor role. A minted token carries it. See [`evals/viewer/README.md`](evals/viewer/README.md).
 
 ## Tool sweep
 
@@ -170,7 +170,7 @@ Gated deployments must also name the browser origins allowed to call the API in 
 
 Open routes: `/health`, `GET /`, `/static/*`, `GET /tools` (sibyl fetches it before anyone has signed in), `GET /debug/tools` (every tool name), `GET /live-data/{token}` (reaches what its token names), and `GET /share/{id}` and `GET /share/{id}/data`. A share reader gets the view and the summary, not the layers behind them. `POST /mcp` and `POST /mcp/token` check a token themselves, see [MCP for outside agents](#mcp-for-outside-agents).
 
-A live token reaches a lot. `geopandas_api` evaluates a pandas query the caller writes, `run_qgis_algorithm` runs any allowlisted QGIS vector or raster algorithm with caller-chosen parameters, and `sql_query` sends caller-written SQL to the browser. Together they can read and write everything under the caller's own directories in `outputs/` and `user_data/`. Keep tokens short-lived and out of commits.
+A live token reaches a lot. `geopandas_api` filters a layer by column comparisons the caller writes, `run_qgis_algorithm` runs any allowlisted QGIS vector or raster algorithm with caller-chosen parameters, and `sql_query` sends caller-written SQL to the browser. Together they can read and write everything under the caller's own directories in `outputs/` and `user_data/`. Keep tokens short-lived and out of commits.
 
 `pyqgis_api` takes only `function_name`, `uri` and `layer_name`, so most processing algorithms fail for want of their parameters. Its `uri` goes through `tool_input_path` like every other input path.
 
@@ -178,10 +178,10 @@ A live token reaches a lot. `geopandas_api` evaluates a pandas query the caller 
 
 By default a tool runs in the API process. That process holds `PLATFORM_JWT_SECRET`, so a tool that can be made to run something other than geoprocessing can read the secret and sign a token for any user on any platform service. Tenants are not isolated from each other in that mode.
 
-Set `GEOLANG_EXECUTOR_URL` to move tool code into a separate process that holds no signing secret, no service account token and no model API key. The only credential it sees is the scoped token minted for that call. Both processes need the same `TOOL_EXEC_DIR`, because the API serves the files the tools write.
+Set `GEOLANG_EXECUTOR_URL` to move tool code into a separate process that holds no signing secret, no service account token and no model API key. The only platform token it sees is the scoped one minted for that call. It also holds `GEOLANG_EXECUTOR_SECRET`, the shared secret the API uses to call it, described below. Both processes need the same `TOOL_EXEC_DIR`, because the API serves the files the tools write.
 
 ```bash
-# the executor, with no secrets in its environment
+# the executor, with no signing secret or model key in its environment
 GEOLANG_EXECUTOR_SECRET=<random> TOOL_EXEC_DIR=... \
   python -m uvicorn src.api.executor:app --port 8081
 

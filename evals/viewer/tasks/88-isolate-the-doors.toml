@@ -1,0 +1,16 @@
+id = "isolate-the-doors"
+prompt = "isolate the doors in eval-duplex.ifc"
+notes = "The ids come from query_elements or from a filter on the action, and score in any order."
+needs_eval_duplex = true
+
+[expect]
+action = "run"
+name = "tileset.isolate_elements"
+args = { ids = [
+  "1EvalDoorL1Fire0000001",
+  "1EvalDoorL1Open0000001",
+  "1EvalDoorL2Open0000001",
+  "1EvalDoorL3Fire0000001",
+  "1EvalDoorL3Fire0000002",
+  "1EvalDoorL3Open0000001",
+] }

@@ -404,6 +404,7 @@ def test_a_call_naming_no_map_binds_none(monkeypatch):
     [
         ("ptolemy_query", [PTOLEMY_READ_SCOPE]),
         ("list_tilesets", [TILETOPIA_READ_SCOPE]),
+        ("query_elements", [TILETOPIA_READ_SCOPE]),
         ("run_workflow", [GEODUKT_RUN_SCOPE]),
         ("asset_readings", [AGORA_READ_SCOPE]),
         ("probe", []),

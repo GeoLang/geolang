@@ -32,7 +32,7 @@ class GenerateHeatmapArgs(BaseModel):
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output PNG name, no extension. Auto-generated if omitted.",
+        description="Output PNG name, no extension.",
     )
 
 

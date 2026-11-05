@@ -123,7 +123,7 @@ class RunQGISAlgorithmArgs(BaseModel):
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name with extension, no directory. Auto-generated if omitted.",
+        description="Output name with extension, no directory.",
     )
 
 

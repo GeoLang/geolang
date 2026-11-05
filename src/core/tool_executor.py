@@ -1,11 +1,11 @@
 """Where a tool call runs: in this process, or in the isolated executor.
 
-A tool hands caller-written arguments to geopandas, QGIS and DuckDB, so a
+A tool hands caller-written arguments to geopandas and QGIS, so a
 process that runs one can be made to run other things. This process holds the
 platform signing secret, which is worth every user's identity on every service
 in the platform. With `GEOLANG_EXECUTOR_URL` set the call is forwarded to a
 process that holds no signing secret, no service account and no model key. The
-only credential it sees is a five-minute token limited to that tool's exact
+only platform token it sees is a five-minute token limited to that tool's exact
 downstream operation scopes.
 
 Unset, tools run here. That is the standalone stack, the test suite and a
@@ -67,6 +67,7 @@ SCOPE_SOURCE_ROLES = {
 TOOL_SCOPES = {
     "ptolemy_query": (PTOLEMY_READ_SCOPE,),
     "list_tilesets": (TILETOPIA_READ_SCOPE,),
+    "query_elements": (TILETOPIA_READ_SCOPE,),
     "run_workflow": (GEODUKT_RUN_SCOPE,),
     "asset_readings": (AGORA_READ_SCOPE,),
 }

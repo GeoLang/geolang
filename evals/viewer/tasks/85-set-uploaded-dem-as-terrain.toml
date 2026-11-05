@@ -1,0 +1,8 @@
+id = "set-uploaded-dem-as-terrain"
+prompt = "use the DEM I uploaded, asset 0b7e9d42-5c1a-4f3e-9d2b-8a6c4e1f7b30, as the globe's terrain"
+notes = "An uploaded DEM is set by its asset id, with no url to give."
+
+[expect]
+action = "run"
+name = "terrain.set_asset"
+args = { asset_id = "0b7e9d42-5c1a-4f3e-9d2b-8a6c4e1f7b30" }

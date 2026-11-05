@@ -1,0 +1,8 @@
+id = "section-the-building"
+prompt = "cut the building model with a section so I can see inside"
+notes = "on is the one required parameter. The axis and position default to a horizontal cut through the middle of the model."
+
+[expect]
+action = "run"
+name = "tileset.section"
+args = { on = true }

@@ -50,6 +50,23 @@ def test_sql_query_is_not_reachable_through_this_tool():
         "blob:https://viewer.example.com/1234",
         "file:///etc/passwd",
         "/relative/path.json",
+        "//evil.example.com/tiles/v1/a.json",
+        "/tiles",
+        "/tiles/",
+        "/tiles//evil.example.com/a.json",
+        "/TILES/v1/a.json",
+        "/tiles/../data/a.json",
+        "/tiles/v1/..",
+        "/tiles/./a.json",
+        "/tiles/%2e%2e/data/a.json",
+        "/tiles/%2E%2E/data/a.json",
+        "/tiles/..%2fdata/a.json",
+        "/tiles/..\\data/a.json",
+        "\\tiles\\v1\\a.json",
+        "/tiles/.\t./data/a.json",
+        "/tiles/v1/a.json\n",
+        "/tiles/v1/a.json?next=//evil.example.com",
+        "/tiles/@evil.example.com/a.json",
     ],
 )
 def test_a_url_that_is_not_a_network_address_is_refused(url):
@@ -98,6 +115,26 @@ def test_a_url_written_into_url_as_an_argument_object_is_refused():
 @pytest.mark.parametrize("url", ["http://example.com/a.json", "https://example.com/a.json"])
 def test_an_http_url_is_accepted(url):
     assert ViewerControlArgs(action="run", name="data.import_url", url=url).url == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/tiles/v1/assets/6f1c/tileset.json",
+        "/tiles/v1/assets/6f1c/imagery/{z}/{x}/{y}.png",
+        "/tiles/v1/terrain/",
+    ],
+)
+def test_a_tiles_path_on_the_viewer_origin_is_accepted(url):
+    assert ViewerControlArgs(action="run", name="data.add_tileset", url=url).url == url
+    in_args = ViewerControlArgs(action="run", name="data.add_tileset", args={"url": url})
+    assert json.loads(in_args.args)["url"] == url
+
+
+@pytest.mark.parametrize("url", ["//evil.example.com/a.json", "/tiles/../data", "/tiles/%2e%2e/a"])
+def test_a_path_that_leaves_tiles_is_refused_inside_the_argument_object(url):
+    with pytest.raises(ValidationError):
+        ViewerControlArgs(action="run", name="data.add_tileset", args={"url": url})
 
 
 # ── the open action, whose name comes from the viewer's own catalogue ─────

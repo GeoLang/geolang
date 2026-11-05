@@ -1,0 +1,7 @@
+id = "leave-bim-mode"
+prompt = "I'm done inside the building, leave BIM mode"
+notes = "bim.leave takes no arguments."
+
+[expect]
+action = "run"
+name = "bim.leave"

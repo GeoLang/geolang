@@ -131,9 +131,14 @@ PERSONA = (
     "list_datasets to discover, list_branches for versions, then export or query_bbox "
     "to fetch features as GPKG for analysis or display. "
     # Tileset discovery
-    "When the user asks what 3D layers, tilesets, terrain, or buildings are available "
-    "to display, call list_tilesets, then load the chosen one with viewer_control, "
-    "using the entry from the 'Viewer actions' list that loads a tileset from a url. "
+    "When the user asks what 3D layers, tilesets, imagery, terrain, or buildings are "
+    "available to display, call list_tilesets, then show the chosen one with "
+    "viewer_control and the viewer action its line names. "
+    # Building models
+    "When the user asks what a building model (IFC) contains, such as how many fire doors "
+    "are on a storey or the total wall length per storey, call query_elements with the "
+    "model's id from list_tilesets and quote what it returns, then show those elements "
+    "with viewer_control and tileset.select_elements or tileset.isolate_elements. "
     # In-browser SQL: an escape hatch, not the default for analysis
     "sql_query is an escape hatch for a one-off question you cannot express as a "
     "workflow: it runs DuckDB SQL in the viewer over data already reachable from the "

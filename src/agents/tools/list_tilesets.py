@@ -1,18 +1,11 @@
-"""
-TileTopia tileset discovery tool.
-
-Lists 3D tilesets hosted by the platform's TileTopia service (ingested assets)
-and its open data catalog, with viewer-loadable URLs for the viewer's tileset
-action (the viewer reaches TileTopia through the same-origin /tiles/ proxy).
-"""
 from pydantic import BaseModel, Field
 from typing import Optional
 
+from ._tiletopia import tiletopia_url
+
 
 class ListTilesetsArgs(BaseModel):
-    search: Optional[str] = Field(
-        None, description="Name filter for hosted assets."
-    )
+    search: Optional[str] = Field(None, description="Name filter for hosted assets.")
     category: Optional[str] = Field(
         None,
         description=(
@@ -22,19 +15,59 @@ class ListTilesetsArgs(BaseModel):
     )
 
 
+# viewtopia's nginx rewrites /tiles/ to tiletopia's /api/ on the viewer's origin
+TILESET_SHOWN_BY = "data.add_tileset with url /tiles/v1/assets/{asset_id}/tileset.json"
+VIEWER_ACTION_BY_ASSET_TYPE = {
+    "pointcloud": TILESET_SHOWN_BY,
+    "model": TILESET_SHOWN_BY,
+    "vector": TILESET_SHOWN_BY,
+    "imagery": (
+        "data.add_service with type xyz and url "
+        "/tiles/v1/assets/{asset_id}/imagery/{{z}}/{{x}}/{{y}}.png and layer_name {name}"
+    ),
+    "terrain": "terrain.set_asset with asset_id {asset_id}",
+}
+# tiletopia assets of type model have no field for the source format
+IFC_FILE_SUFFIXES = (".ifc", ".ifczip")
+IFC_ELEMENTS_REACHED_BY = (
+    "query_elements with asset_id {asset_id} answers questions about its elements, "
+    "and tileset.select_elements, tileset.isolate_elements, tileset.hide_elements "
+    "and tileset.section act on them in the viewer"
+)
+
+
+def asset_line(asset: dict) -> str:
+    asset_id = asset["id"]
+    asset_type = asset["asset_type"]
+    described = (
+        f"  • {asset['name']} (id={asset_id}, type={asset_type}, "
+        f"status={asset['status']})"
+    )
+    if asset_type not in VIEWER_ACTION_BY_ASSET_TYPE:
+        return f"{described} → no viewer action shows a {asset_type} asset"
+    if asset["status"] != "ready":
+        return f"{described} → no viewer action shows it until its status is ready"
+    shown_by = VIEWER_ACTION_BY_ASSET_TYPE[asset_type].format(
+        asset_id=asset_id, name=asset["name"]
+    )
+    if asset_type == "model" and asset["name"].lower().endswith(IFC_FILE_SUFFIXES):
+        elements = IFC_ELEMENTS_REACHED_BY.format(asset_id=asset_id)
+        return f"{described} → {shown_by}. {elements}"
+    return f"{described} → {shown_by}"
+
+
 def list_tilesets(search: str = None, category: str = None) -> str:
     """
-    List the 3D tilesets the platform can show, hosted assets and the open data
-    catalog, with viewer-loadable URLs. To display one, call viewer_control with
-    action='run' and the viewer action that adds a tileset from a url. Use this
-    when the user asks what 3D layers, tilesets, terrain or buildings exist.
+    List assets on the platform tile server and its open data catalog. Each
+    hosted asset line names the viewer action that shows it, with its arguments.
+    Use this when the user asks what 3D layers, tilesets, imagery, terrain or
+    buildings exist.
     """
-    import os
     import traceback
 
     from src.core.user_token import service_headers
 
-    base_url = os.environ.get("TILETOPIA_URL", "http://tiletopia:3000").rstrip("/")
+    base_url = tiletopia_url()
     headers = service_headers()
 
     try:
@@ -49,14 +82,8 @@ def list_tilesets(search: str = None, category: str = None) -> str:
         resp.raise_for_status()
         assets = resp.json()
         if assets:
-            lines.append("Hosted tilesets (TileTopia assets):")
-            for a in assets:
-                asset_id = a.get("id")
-                name = a.get("name") or asset_id
-                status = a.get("status", "")
-                # the browser reaches tiletopia via the /tiles/ same-origin proxy
-                url = f"/tiles/v1/assets/{asset_id}/tileset.json"
-                lines.append(f"  • {name} (id={asset_id}, status={status}) → url: {url}")
+            lines.append("Hosted assets (TileTopia):")
+            lines.extend(asset_line(asset) for asset in assets)
 
         cat_params = {"category": category} if category else {}
         resp = requests.get(
@@ -76,8 +103,8 @@ def list_tilesets(search: str = None, category: str = None) -> str:
             return "No tilesets available: TileTopia has no hosted assets or catalog entries."
 
         lines.append(
-            "Load one with viewer_control(action='run') and the viewer action that "
-            "adds a tileset from a url."
+            "Show a hosted asset with viewer_control(action='run'), the viewer "
+            "action named on its line and those arguments."
         )
         return "\n".join(lines)
 

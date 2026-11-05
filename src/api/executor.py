@@ -1,9 +1,9 @@
 """The process that runs tool code, and holds nothing worth stealing.
 
-A tool hands caller-written arguments to geopandas, QGIS and DuckDB, so this
+A tool hands caller-written arguments to geopandas and QGIS, so this
 process is treated as one an attacker may end up inside. It is given no platform
 signing secret, no service account token and no model API key. The only
-credential it sees is a five-minute role-free bearer with the exact downstream
+platform token it sees is a five-minute role-free bearer with the exact downstream
 operation scopes that call's tool needs. It is never written down.
 
 `GEOLANG_EXECUTOR_SECRET` says the caller is the API. Whoever is inside here

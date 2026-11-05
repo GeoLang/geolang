@@ -1,0 +1,8 @@
+id = "walk-through-the-building"
+prompt = "turn on BIM mode for the building model so I can walk through it"
+notes = "walk is the navigation that moves at eye height. orbit is the default, so leaving navigation out fails."
+
+[expect]
+action = "run"
+name = "bim.enter"
+args = { navigation = "walk" }

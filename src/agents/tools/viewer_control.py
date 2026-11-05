@@ -10,6 +10,7 @@ the run's system prompt, so what it may reach is whatever that catalogue held.
 surface does not offer.
 """
 import json
+import re
 from typing import Literal, Optional
 from urllib.parse import urlparse
 
@@ -20,6 +21,8 @@ ViewerAction = Literal["run"]
 # the viewer fetches this url, so anything that is not a plain network address
 # is a way to hand its origin a payload instead
 ALLOWED_URL_SCHEMES = {"http", "https"}
+# whatwg url parsing reads a backslash as a slash and %2e as a dot
+SAME_ORIGIN_TILES_PATH = re.compile(r"/tiles(?:/(?!\.\.?(?:/|$))[A-Za-z0-9._~{}-]+)+/?")
 
 
 def take_a_scalar_out_of_a_wrapper(value, field_name):
@@ -39,9 +42,11 @@ def take_a_scalar_out_of_a_wrapper(value, field_name):
     return value
 
 
-def check_the_scheme_is_allowed(url):
+def check_the_url_is_allowed(url):
+    if isinstance(url, str) and SAME_ORIGIN_TILES_PATH.fullmatch(url):
+        return
     if not isinstance(url, str) or urlparse(url).scheme not in ALLOWED_URL_SCHEMES:
-        raise ValueError("url must be an http or https address")
+        raise ValueError("url must be an http or https address, or a path under /tiles/")
 
 
 class ViewerControlArgs(BaseModel):
@@ -121,7 +126,7 @@ class ViewerControlArgs(BaseModel):
     def check_the_url_is_a_network_address(self):
         extra = self.model_extra or {}
         if extra.get("url") is not None:
-            check_the_scheme_is_allowed(extra["url"])
+            check_the_url_is_allowed(extra["url"])
         if self.args is None:
             return self
         # data.import_url, data.load_tileset and sql.attach_url all read args.url
@@ -130,7 +135,7 @@ class ViewerControlArgs(BaseModel):
         if decoded.get("url") is None:
             return self
         url = take_a_scalar_out_of_a_wrapper(decoded["url"], "url")
-        check_the_scheme_is_allowed(url)
+        check_the_url_is_allowed(url)
         decoded["url"] = url
         self.args = json.dumps(decoded)
         return self
