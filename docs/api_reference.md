@@ -225,7 +225,13 @@ The same header names the map `asset_readings` answers about, so a question abou
 
 ## Tool catalogue
 
-42 tools live under [`src/agents/tools/`](../src/agents/tools/), one module each. They are loaded from disk on every manifest or execution request. Categories:
+Tool modules live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
+them from disk for every manifest or execution request. `GET /tools` gives the
+available catalogue for this installation. A module whose dependencies are
+missing is omitted and logged. For example, `pyqgis_api` requires the QGIS
+Python bindings. MCP applies its own [filters](#mcp) to the same catalogue.
+
+The tool categories are:
 
 **Data acquisition**: `geocode_place` (geokode, then Natural Earth populated places), `batch_geocode`, `get_admin_boundary`, `download_natural_earth_dataset`, `download_osm_data` (refuses a place boundary over 50 km², `radius_m` searches around its centre instead), `download_population_grid`, `query_elevation`.
 
@@ -237,7 +243,7 @@ The same header names the map `asset_readings` answers about, so a question abou
 
 **Platform services**: `ptolemy_query` (geodatabase datasets, branches and features), `list_tilesets` (TileTopia assets and catalogue), `query_elements` (the elements of an IFC model, from TileTopia), `sql_query` (in-browser DuckDB Spatial through a viewer command), `asset_readings` (what the sensors on the live map report, now or at a given time, from agora).
 
-**Workflows**: `list_workflow_operations` (geodukt transform catalogue), `plan_workflow` (validate a geodukt TOML manifest and emit the plan as a `__PLAN__` marker for approval), `run_workflow` (execute the approved manifest). Shared client code is in `_geodukt.py`, which the loader skips because of the leading underscore. `approve_workflow.py` is loaded but is not one of the tools counted above: it records the user pressing approve and only `POST /workflow/approve` dispatches it.
+**Workflows**: `list_workflow_operations` (geodukt transform catalogue), `plan_workflow` (validate a geodukt TOML manifest and emit the plan as a `__PLAN__` marker for approval), `run_workflow` (execute the approved manifest). Shared client code is in `_geodukt.py`, which the loader skips because of the leading underscore. Only `POST /workflow/approve` dispatches `approve_workflow.py` to record the user's approval.
 
 Every step of a `__PLAN__` payload carries `runs_caller_code`. It is true when the step's `operation` names a tool module that sets `TOOL_RUNS_CALLER_CODE = True`, so the plan panel can mark that step before the user approves. The tool's own declaration is the only source. geodukt rejects any operation it does not have, so the flag can only be true on a geodukt build without `/validate`, where the plan is `validated: false` and nothing checked the manifest.
 
