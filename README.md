@@ -2,8 +2,10 @@
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
-GeoLang is the FastAPI tool service for the platform's agent. It advertises and
-runs geospatial tools and streams chat events to ViewTopia over AG-UI.
+GeoLang is the FastAPI tool service for the platform's agent. Its source
+catalogue contains 42 geospatial tools. `GET /tools` lists those available
+on the current installation. The service streams chat events to ViewTopia over
+AG-UI.
 [Sibyl](https://github.com/GeoLang/sibyl) handles model calls and session history.
 
 ## Quick Start

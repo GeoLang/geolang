@@ -225,8 +225,8 @@ The same header names the map `asset_readings` answers about, so a question abou
 
 ## Tool catalogue
 
-Tool modules live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
-them from disk for every manifest or execution request. `GET /tools` gives the
+42 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
+their modules from disk for every manifest or execution request. `GET /tools` gives the
 available catalogue for this installation. A module whose dependencies are
 missing is omitted and logged. For example, `pyqgis_api` requires the QGIS
 Python bindings. MCP applies its own [filters](#mcp) to the same catalogue.
