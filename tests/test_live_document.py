@@ -81,8 +81,9 @@ def publish(fake, result, monkeypatch, read=None, binding=DOCUMENT_ID, token=Non
             monkeypatch.setenv(agora.AGORA_URL_ENV, f"http://127.0.0.1:{port}")
             with respx.mock(base_url=f"http://127.0.0.1:{port}", assert_all_called=False) as mock:
                 mock.put(url__startswith="http://").respond(204)
+                tool_name = "viewer_control" if result.startswith("__VIEWER_CMD__:") else "emit_ui_spec"
                 note = await live_document.publish(
-                    binding, token, result, read or reader()
+                    binding, token, tool_name, result, read or reader()
                 )
             # presence has no ack, so give the server a turn to read it
             await asyncio.sleep(0.05)
@@ -652,6 +653,7 @@ def test_a_share_link_tags_the_document_but_never_the_link(monkeypatch, live_dat
                 await live_document.publish(
                     LINK_TOKEN,
                     None,
+                    "emit_ui_spec",
                     ui_spec("big.gpkg"),
                     reader(**{"big.gpkg": big_feature_collection(300)}),
                 )
@@ -1033,21 +1035,6 @@ def test_the_height_to_zoom_curve_is_the_viewers():
     assert live_document.height_to_zoom(10_000_000_000) == live_document.MINIMUM_ZOOM
 
 
-def test_layers_and_the_camera_travel_together(caller, monkeypatch):
-    fake = FakeAgora()
-    result = ui_spec("depots.gpkg") + "\n" + viewer_command(lon=2.35, lat=48.85)
-
-    note = publish(
-        fake, result, monkeypatch, read=reader(**{"depots.gpkg": POINT}), token=caller
-    )
-
-    assert len(operations(fake)) == 1
-    assert len(presence(fake)) == 1
-    # the layer lands before the camera, so peers are not flown to an empty map
-    assert fake.received[0]["type"] == "op"
-    assert note == "Live document: 1 layer published, camera moved."
-
-
 # ── the fractional index ─────────────────────────────────────────────────
 
 
@@ -1153,6 +1140,7 @@ def test_a_caller_who_may_not_edit_writes_nothing(caller, monkeypatch):
             live_document.publish(
                 DOCUMENT_ID,
                 caller,
+                "emit_ui_spec",
                 ui_spec("depots.gpkg"),
                 reader(**{"depots.gpkg": POINT}),
             )
@@ -1184,7 +1172,7 @@ def test_a_share_link_writes_as_its_own_session(monkeypatch):
                 )
                 grant = mock.put(url__startswith="http://").respond(204)
                 note = await live_document.publish(
-                    LINK_TOKEN, None, ui_spec("depots.gpkg"), reader(**{"depots.gpkg": POINT})
+                    LINK_TOKEN, None, "emit_ui_spec", ui_spec("depots.gpkg"), reader(**{"depots.gpkg": POINT})
                 )
                 return note, grant.called
 
@@ -1204,7 +1192,7 @@ def test_a_read_only_share_link_is_refused(monkeypatch):
         )
         note = asyncio.run(
             live_document.publish(
-                LINK_TOKEN, None, ui_spec("depots.gpkg"), reader(**{"depots.gpkg": POINT})
+                LINK_TOKEN, None, "emit_ui_spec", ui_spec("depots.gpkg"), reader(**{"depots.gpkg": POINT})
             )
         )
 
@@ -1222,7 +1210,7 @@ def test_an_unreachable_agora_is_a_note_and_nothing_more(caller, monkeypatch):
         mock.put(url__startswith="http://").respond(204)
         note = asyncio.run(
             live_document.publish(
-                DOCUMENT_ID, caller, ui_spec("depots.gpkg"), reader(**{"depots.gpkg": POINT})
+                DOCUMENT_ID, caller, "emit_ui_spec", ui_spec("depots.gpkg"), reader(**{"depots.gpkg": POINT})
             )
         )
 

@@ -613,15 +613,17 @@ def summary(published: int, moved: bool, problems: list) -> str:
     return "Live document: " + ". ".join(parts) + "."
 
 
-async def publish(binding: str, caller_token: str | None, result: str, read_geojson):
+async def publish(
+    binding: str, caller_token: str | None, tool_name: str, result: str, read_geojson
+):
     """Write a tool result's map effects to the bound document.
 
     Answers with a line for the caller, or None when the result asked for
     nothing. Raises nothing: a document that could not be written must not cost
     the caller the tool result it is reported next to.
     """
-    specs = list(marker_payloads(result, UI_SPEC_MARKER))
-    commands = list(marker_payloads(result, VIEWER_COMMAND_MARKER))
+    specs = list(marker_payloads(tool_name, result, UI_SPEC_MARKER))
+    commands = list(marker_payloads(tool_name, result, VIEWER_COMMAND_MARKER))
     layers = [
         layer
         for spec in specs

@@ -12,7 +12,7 @@ A tool returns the command as a marker in its result string:
 __VIEWER_CMD__:{"action": "<name>", "params": { ... }}
 ```
 
-`agent_event_stream` pulls every such marker out of the run's text and tool returns, and the AG-UI encoder sends each one as a `CUSTOM` event:
+`agent_event_stream` pulls every such marker out of the results of `viewer_control` and `sql_query`, and the AG-UI encoder sends each one as a `CUSTOM` event. A marker in any other tool's result or in the model's text is ignored, because a layer's names and attributes can contain one.
 
 ```json
 { "type": "CUSTOM", "name": "viewer_cmd", "value": { "action": "<name>", "params": { ... } } }

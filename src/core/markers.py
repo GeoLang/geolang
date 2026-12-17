@@ -14,10 +14,21 @@ logger = logging.getLogger(__name__)
 
 UI_SPEC_MARKER = "__UI_SPEC__:"
 VIEWER_COMMAND_MARKER = "__VIEWER_CMD__:"
+PLAN_MARKER = "__PLAN__:"
+RUN_MARKER = "__RUN__:"
+
+TOOLS_BY_MARKER = {
+    UI_SPEC_MARKER: {"emit_ui_spec"},
+    VIEWER_COMMAND_MARKER: {"viewer_control", "sql_query"},
+    PLAN_MARKER: {"plan_workflow"},
+    RUN_MARKER: {"run_workflow"},
+}
 
 
-def marker_payloads(content: str, marker: str):
-    """Every JSON payload on a ``MARKER:{json}`` line of a tool's output."""
+def marker_payloads(tool_name: str | None, content: str, marker: str):
+    # other tools print names and attributes from a user's files, and those can contain a marker line
+    if tool_name not in TOOLS_BY_MARKER[marker]:
+        return
     for part in content.split(marker)[1:]:
         line = part.split("\n")[0].strip()
         try:

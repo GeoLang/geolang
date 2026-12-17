@@ -250,7 +250,9 @@ def create_mcp_app(
         # read_geojson looks up the layer in the caller's own outputs directory
         publish_token = downstream_token(token, [AGORA_WRITE_SCOPE])
         with user_token_scope(publish_token):
-            note = await publish(binding, publish_token, text, read_geojson)
+            note = await publish(
+                binding, publish_token, params.name, text, read_geojson
+            )
         if note is None:
             return _text_result(text)
         return mcp_types.CallToolResult(

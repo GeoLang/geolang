@@ -87,7 +87,13 @@ from src.core.bound_document import (
     current_bound_document,
     document_id_of,
 )
-from src.core.markers import VIEWER_COMMAND_MARKER, marker_payloads
+from src.core.markers import (
+    PLAN_MARKER,
+    RUN_MARKER,
+    UI_SPEC_MARKER,
+    VIEWER_COMMAND_MARKER,
+    marker_payloads,
+)
 from src.core.tool_executor import (
     caller_disconnected_event,
     execute_tool,
@@ -596,6 +602,7 @@ async def agent_event_stream(
 
             if kind in ("text", "tool_return"):
                 content = str(event.get("content", "") or "")
+                tool_name = event.get("name") if kind == "tool_return" else None
 
                 if kind == "tool_return":
                     logger.info(f"TOOL RETURN: {event.get('name')} {content[:300]}")
@@ -609,23 +616,22 @@ async def agent_event_stream(
                     all_content.append(content)
 
                 # UI spec from the emit_ui_spec tool
-                if ui_spec is None and "__UI_SPEC__:" in content:
-                    try:
-                        ui_spec = json.loads(content.split("__UI_SPEC__:", 1)[1])
-                    except Exception:
-                        pass
+                if ui_spec is None:
+                    ui_spec = next(
+                        marker_payloads(tool_name, content, UI_SPEC_MARKER), None
+                    )
 
                 # Viewer commands from the viewer_control tool
-                for command in marker_payloads(content, VIEWER_COMMAND_MARKER):
+                for command in marker_payloads(tool_name, content, VIEWER_COMMAND_MARKER):
                     yield ("viewer_cmd", command)
 
                 # Workflow plan from plan_workflow, awaiting the user's approval
-                for plan in marker_payloads(content, "__PLAN__:"):
+                for plan in marker_payloads(tool_name, content, PLAN_MARKER):
                     planned = True
                     yield ("plan", plan)
 
                 # Per-step outcome of a run the model started itself, from run_workflow
-                for report in marker_payloads(content, "__RUN__:"):
+                for report in marker_payloads(tool_name, content, RUN_MARKER):
                     yield ("run", report)
 
                 if kind == "text":

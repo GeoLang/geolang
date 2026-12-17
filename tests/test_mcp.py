@@ -372,13 +372,13 @@ def test_a_bound_call_writes_to_the_document_and_still_returns_its_result(
     class NoArgs(BaseModel):
         pass
 
-    def bound_probe():
+    def viewer_control():
         """Return a map command and record the bearer used to produce it."""
         execution_tokens.append(current_user_token())
         return f"__VIEWER_CMD__:{json.dumps(VIEWER_CMD)}"
 
     monkeypatch.setattr(
-        mcp_server, "load_external_tools", lambda: [(bound_probe, NoArgs)]
+        mcp_server, "load_external_tools", lambda: [(viewer_control, NoArgs)]
     )
 
     with agora_serving(fake, monkeypatch) as port:
@@ -390,7 +390,7 @@ def test_a_bound_call_writes_to_the_document_and_still_returns_its_result(
                 client,
                 "tools/call",
                 {
-                    "name": "bound_probe",
+                    "name": "viewer_control",
                     "arguments": {},
                 },
                 token=mcp_mint(),
