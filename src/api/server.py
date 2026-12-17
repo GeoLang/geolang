@@ -514,6 +514,21 @@ def approve_workflow(
     return {"approved": result == recorded, "message": result}
 
 
+def specs_to_draw(ui_specs: list[dict]) -> list[dict]:
+    figures = []
+    run_map = None
+    for spec in ui_specs:
+        if spec["type"] != "map":
+            # models repeat a call they already made
+            if spec not in figures:
+                figures.append(spec)
+            continue
+        earlier = run_map or {"layers": []}
+        layers = {layer["file"]: layer for layer in earlier["layers"] + spec["layers"]}
+        run_map = {**earlier, **spec, "layers": list(layers.values())}
+    return figures + ([run_map] if run_map else [])
+
+
 async def agent_event_stream(
     message: str,
     user_token: str | None = None,
@@ -572,7 +587,7 @@ async def agent_event_stream(
 
     all_content = []
     assistant_texts = []
-    ui_spec = None
+    ui_specs = []
     planned = False
     # RUN_ERROR is terminal for the client, so an aborted run still gets the
     # map its tools wrote before the error goes out
@@ -617,11 +632,8 @@ async def agent_event_stream(
                 if event.get("name") not in OUTPUT_LISTING_TOOLS:
                     all_content.append(content)
 
-                # UI spec from the emit_ui_spec tool
-                if ui_spec is None:
-                    ui_spec = next(
-                        marker_payloads(tool_name, content, UI_SPEC_MARKER), None
-                    )
+                # UI specs from the emit_ui_spec tool
+                ui_specs.extend(marker_payloads(tool_name, content, UI_SPEC_MARKER))
 
                 # Viewer commands from the viewer_control tool
                 for command in marker_payloads(tool_name, content, VIEWER_COMMAND_MARKER):
@@ -653,21 +665,23 @@ async def agent_event_stream(
 
     # a plan names output files that do not exist yet, and the inference below
     # cannot tell those from files a tool actually wrote
-    if ui_spec is None and not planned:
+    if not ui_specs and not planned:
         # Primary: infer from full content, filter to files the agent mentioned
         with user_token_scope(user_token):
-            ui_spec = infer_ui_spec_from_text(" ".join(all_content))
-        if ui_spec and ui_spec.get("layers") and assistant_texts:
+            inferred = infer_ui_spec_from_text(" ".join(all_content))
+        if inferred and inferred.get("layers") and assistant_texts:
             agent_text = " ".join(assistant_texts)
             filtered = [
                 layer
-                for layer in ui_spec["layers"]
+                for layer in inferred["layers"]
                 if layer["file"] in agent_text
                 or layer["file"].replace("outputs/", "") in agent_text
             ]
-            ui_spec = {**ui_spec, "layers": filtered} if filtered else None
-    if ui_spec:
-        yield ("ui_spec", ui_spec)
+            inferred = {**inferred, "layers": filtered} if filtered else None
+        if inferred:
+            ui_specs.append(inferred)
+    for spec in specs_to_draw(ui_specs):
+        yield ("ui_spec", spec)
     if run_error is not None:
         yield ("error", run_error)
 

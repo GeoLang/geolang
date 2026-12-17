@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tool printed the name.
 
 ### Fixed
+- 2026-12-17: a run that made a table or an image and then a map sent only the first
+  of them, so a heatmap or table took the map's place. Every image and table is sent
+  now, and the layers of all the run's maps are sent as one map. `emit_ui_spec`
+  answers an error for an image file that does not exist and for a table with no rows.
 - 2026-12-17: `find_nearest` failed on every call, because the pinned geopandas
   has no `k` for a nearest join. It works with `k` over 1 too, and leaves out an
   origin with no target within `max_distance_km`, as its description says.

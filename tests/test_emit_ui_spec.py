@@ -130,3 +130,21 @@ def test_a_shade_by_column_the_file_lacks_is_an_error(outputs):
     assert "POP_EST" in res
     # the columns it does have, so the model can pick one
     assert "gap_score, NAME" in res
+
+
+def test_an_image_is_looked_up_before_it_is_sent(outputs):
+    missing = emit_ui_spec("image", image_path="outputs/heat.png", title="Density")
+    assert missing.startswith("ERROR")
+    assert "outputs/heat.png" in missing
+    assert emit_ui_spec("image").startswith("ERROR")
+
+    (outputs / "heat.png").write_bytes(b"png")
+    found = emit_ui_spec("image", image_path="outputs/heat.png", title="Density")
+    assert spec_of(found) == {"type": "image", "path": "outputs/heat.png", "title": "Density"}
+
+
+def test_a_table_without_rows_is_an_error(outputs):
+    assert emit_ui_spec("table", columns="Name;Score").startswith("ERROR")
+    assert emit_ui_spec("table", rows="London|85").startswith("ERROR")
+    table = spec_of(emit_ui_spec("table", columns="Name;Score", rows="London|85||Paris|72"))
+    assert table["rows"] == [["London", "85"], ["Paris", "72"]]

@@ -216,7 +216,12 @@ def emit_ui_spec(
             return rendered
 
         elif ui_type == "image":
-            spec = {"type": "image", "path": image_path or "", "title": title or ""}
+            if not tool_input_path_or_none("image_path", image_path):
+                return (
+                    f"ERROR: image file not found: {image_path}. Run the tool that "
+                    "draws it first, and pass the outputs/ name it gives as image_path."
+                )
+            spec = {"type": "image", "path": image_path, "title": title or ""}
             return f"__UI_SPEC__:{json.dumps(spec)}"
 
         elif ui_type == "table":
@@ -225,6 +230,11 @@ def emit_ui_spec(
             if rows:
                 for row_str in rows.split("||"):
                     row_list.append([c.strip() for c in row_str.split("|")])
+            if not col_list or not row_list:
+                return (
+                    "ERROR: a table needs columns, e.g. 'Name;Score', and rows, e.g. "
+                    "'London|85||Paris|72'."
+                )
             spec = {
                 "type": "table",
                 "title": title or "",

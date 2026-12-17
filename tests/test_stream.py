@@ -134,3 +134,31 @@ def test_files_named_by_list_outputs_never_reach_the_map():
     )
 
     assert _ui_specs(events) == []
+
+
+def _emitted(spec):
+    return {"kind": "tool_return", "name": "emit_ui_spec", "content": "__UI_SPEC__:" + json.dumps(spec)}
+
+
+def test_a_run_sends_its_table_and_image_and_one_map_with_every_layer():
+    table = {"type": "table", "title": "Depots", "columns": ["Name"], "rows": [["North"]]}
+    image = {"type": "image", "path": "outputs/heat.png", "title": "Density"}
+    roads = {"name": "Roads", "file": "outputs/roads.gpkg", "color": "#111111"}
+    depots = {"name": "Depots", "file": "outputs/depots.gpkg", "color": "#222222"}
+    recoloured = {**roads, "color": "#333333"}
+
+    events = _events_for(
+        _emitted(table),
+        _emitted({"type": "map", "layers": []}),
+        _emitted({"type": "map", "layers": [roads], "center": [1.0, 2.0], "zoom": 9}),
+        _emitted(image),
+        _emitted(table),
+        _emitted({"type": "map", "layers": [depots, recoloured]}),
+        {"kind": "text", "content": "Done."},
+    )
+
+    assert _ui_specs(events) == [
+        table,
+        image,
+        {"type": "map", "layers": [recoloured, depots], "center": [1.0, 2.0], "zoom": 9},
+    ]

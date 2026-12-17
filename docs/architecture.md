@@ -40,7 +40,7 @@ GeoLang is a FastAPI service that holds the geospatial tools and exposes an agen
 | `CUSTOM` name=`progress` | `{value: {text}}` | Readable status while a tool runs, and the first line of a tool error. |
 | `TEXT_MESSAGE_START/CONTENT/END` | `{messageId, delta}` | An assistant message. The full text arrives as one CONTENT delta. |
 | `CUSTOM` name=`viewer_cmd` | `{value: {action, params}}` | An instruction for the viewer. See [`viewer_integration.md`](viewer_integration.md). |
-| `CUSTOM` name=`ui_spec` | `{value}` | A layout hint, such as `{type: "map", layers: [...]}`, that the viewer renders. |
+| `CUSTOM` name=`ui_spec` | `{value}` | A map `{type: "map", layers, center?, zoom?}`, an image `{type: "image", path, title}` or a table `{type: "table", title, columns, rows}` for the viewer to draw. A run sends one event per image and table, and one map with the layers of all its maps. |
 | `CUSTOM` name=`plan` | `{value: {title, project, validated, steps, datasets, outputs, formats, manifest}}` | A geodukt workflow awaiting the user's approval, from `plan_workflow`. `manifest` is the TOML `run_workflow` executes once they approve, and `validated` is false when geodukt has no `/validate` route to check it. |
 | `CUSTOM` name=`run` | `{value: {id, title, status, message, steps, outputs}}` | The per-step outcome of a `run_workflow` call and the output files it wrote. |
 | `RUN_ERROR` | `{message}` | Tool or LLM failure. Ends the stream, no `RUN_FINISHED` follows. |
