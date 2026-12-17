@@ -5,9 +5,6 @@ from src.core.utils import tool_input_path, tool_output_path
 
 from ._attribute_filter import attribute_filter_mask
 
-# filter and proximity_analysis are branches below, read_file and sjoin are
-# looked up on the geopandas module. A name that is neither answers every call
-# with "Function not found".
 ALLOWED_FUNCTIONS = {"read_file", "sjoin", "proximity_analysis", "filter"}
 # the 50m world countries layer has 242 rows
 READ_FILE_ROW_LIMIT = 300
@@ -65,7 +62,6 @@ def geopandas_api(
     }
 
     import os
-    import traceback
     import geopandas as gpd
     from shapely.geometry import Point
 
@@ -76,130 +72,105 @@ def geopandas_api(
     log.append(f"CWD: {os.getcwd()}")
     log.append(f"TOOL_EXEC_DIR: {os.environ.get('TOOL_EXEC_DIR', '/app/geolang')}")
 
-    try:
-        func_name = function_name.strip().split()[0]
+    func_name = function_name.strip().split()[0]
 
-        if func_name not in ALLOWED_FUNCTIONS:
-            log.append(f"Error: '{func_name}' not supported")
-            log.append(f"Allowed: {ALLOWED_FUNCTIONS}")
-            log.append("\n=== FAILURE ===")
-            return "\n".join(log) + "\n\nRESULT: Error: Unsupported function"
+    if func_name not in ALLOWED_FUNCTIONS:
+        raise ValueError(
+            f"function_name '{func_name}' is not supported, use one of {ALLOWED_FUNCTIONS}"
+        )
 
-        if func_name in {"read_file", "proximity_analysis"} and not dataset_path:
-            dataset_path = "ne_110m_populated_places.shp"
-            log.append(f"Default dataset_path: {dataset_path}")
+    if func_name in {"read_file", "proximity_analysis"} and not dataset_path:
+        dataset_path = "ne_110m_populated_places.shp"
+        log.append(f"Default dataset_path: {dataset_path}")
 
-        if dataset_path:
-            dataset_path = tool_input_path("dataset_path", dataset_path)
-            kwargs["dataset_path"] = dataset_path
+    if dataset_path:
+        dataset_path = tool_input_path("dataset_path", dataset_path)
+        kwargs["dataset_path"] = dataset_path
 
-        if func_name == "filter":
-            if not dataset_path:
-                log.append("Error: Missing dataset_path for filter")
-                return "\n".join(log) + "\n\nRESULT: Error: Missing dataset_path"
-            if not filter_query:
-                log.append("Error: Missing filter_query for filter")
-                return "\n".join(log) + "\n\nRESULT: Error: Missing filter_query"
+    if func_name == "filter":
+        if not dataset_path:
+            raise ValueError("filter needs dataset_path")
+        if not filter_query:
+            raise ValueError("filter needs filter_query")
 
-            gdf = read_layer_file(dataset_path)
-            log.append(f"Loaded {len(gdf)} rows, columns: {list(gdf.columns)}")
-            filtered = gdf[attribute_filter_mask(gdf, filter_query)]
-            log.append(f"After filter '{filter_query}': {len(filtered)} rows")
+        gdf = read_layer_file(dataset_path)
+        log.append(f"Loaded {len(gdf)} rows, columns: {list(gdf.columns)}")
+        filtered = gdf[attribute_filter_mask(gdf, filter_query)]
+        log.append(f"After filter '{filter_query}': {len(filtered)} rows")
 
-            output_name = output_path or "filtered.gpkg"
-            filtered.to_file(
-                tool_output_path("output_path", output_name), driver="GPKG"
-            )
-            log.append(f"Saved to outputs/{output_name}")
-            log.append("\n=== SUCCESS ===")
-            return "\n".join(log) + (
-                f"\n\nRESULT: ✅ Filtered to {len(filtered)} features. "
-                f"Saved to outputs/{output_name}"
-            )
-
-        if func_name == "read_file":
-            gdf = read_layer_file(dataset_path)
-            available = [c for c in gdf.columns if c != gdf.geometry.name]
-            log.append(f"Loaded {len(gdf)} rows")
-            summary = f"{len(gdf)} features. Columns: {', '.join(available)}"
-            wanted = [c.strip() for c in (columns or "").split(",") if c.strip()]
-            unknown = [c for c in wanted if c not in available]
-            if unknown:
-                log.append("\n=== FAILURE ===")
-                return "\n".join(log) + (
-                    f"\n\nRESULT: Error: no column {', '.join(unknown)} in this "
-                    f"file. {summary}"
-                )
-            log.append("\n=== SUCCESS ===")
-            if not wanted:
-                return "\n".join(log) + (
-                    f"\n\nRESULT: {summary}. No values were read: call read_file "
-                    "again with columns set to the ones you need."
-                )
-            rows = gdf[wanted].head(READ_FILE_ROW_LIMIT).to_csv(index=False)
-            cut = (
-                f" Only the first {READ_FILE_ROW_LIMIT} rows are shown."
-                if len(gdf) > READ_FILE_ROW_LIMIT
-                else ""
-            )
-            return "\n".join(log) + f"\n\nRESULT: {summary}.{cut}\n{rows}"
-
-        if func_name == "proximity_analysis":
-            point_coords = point_coords or [0.0, 0.0]
-            distance_m = distance_m or 5000.0
-
-            if not dataset_path:
-                log.append("Error: Missing dataset_path")
-                log.append("\n=== FAILURE ===")
-                return "\n".join(log) + "\n\nRESULT: Error: Missing dataset_path"
-
-            point = Point(point_coords[0], point_coords[1])
-            gdf_point = gpd.GeoDataFrame(geometry=[point], crs="EPSG:4326")
-            cities = read_layer_file(dataset_path)
-
-            gdf_point = gdf_point.to_crs("EPSG:32610")
-            cities = cities.to_crs("EPSG:32610")
-
-            matches = cities[cities.distance(gdf_point.geometry.iloc[0]) < distance_m]
-            if not matches.empty:
-                city = (
-                    matches["NAME"].iloc[0] if "NAME" in matches.columns else "Unknown"
-                )
-                country = (
-                    matches["SOV0NAME"].iloc[0]
-                    if "SOV0NAME" in matches.columns
-                    else "Unknown"
-                )
-                log.append(f"Found: {city}, {country}")
-                log.append("\n=== SUCCESS ===")
-                return (
-                    "\n".join(log)
-                    + f"\n\nRESULT: city={city},country={country},context=Found within {distance_m}m"
-                )
-            else:
-                log.append("No match found")
-                log.append("\n=== SUCCESS ===")
-                return (
-                    "\n".join(log)
-                    + "\n\nRESULT: city=Unknown,country=Unknown,context=No match"
-                )
-
-        func = getattr(gpd, func_name, None)
-        if not func:
-            log.append(f"Error: GeoPandas has no '{func_name}'")
-            log.append("\n=== FAILURE ===")
-            return "\n".join(log) + "\n\nRESULT: Error: Function not found"
-
-        result = func(**kwargs)
-        log.append(f"Executed {func_name}")
+        output_name = output_path or "filtered.gpkg"
+        filtered.to_file(
+            tool_output_path("output_path", output_name), driver="GPKG"
+        )
+        log.append(f"Saved to outputs/{output_name}")
         log.append("\n=== SUCCESS ===")
-        return "\n".join(log) + f"\n\nRESULT: {str(result)}"
+        return "\n".join(log) + (
+            f"\n\nRESULT: ✅ Filtered to {len(filtered)} features. "
+            f"Saved to outputs/{output_name}"
+        )
 
-    except Exception as e:
-        log.append(f"Error: {type(e).__name__}: {str(e)}")
-        log.append(f"Traceback:\n{traceback.format_exc()}")
-        log.append("\n=== FAILURE ===")
-        return "\n".join(log) + f"\n\nRESULT: Error: {str(e)}"
+    if func_name == "read_file":
+        gdf = read_layer_file(dataset_path)
+        available = [c for c in gdf.columns if c != gdf.geometry.name]
+        log.append(f"Loaded {len(gdf)} rows")
+        summary = f"{len(gdf)} features. Columns: {', '.join(available)}"
+        wanted = [c.strip() for c in (columns or "").split(",") if c.strip()]
+        unknown = [c for c in wanted if c not in available]
+        if unknown:
+            raise ValueError(f"no column {', '.join(unknown)} in this file. {summary}")
+        log.append("\n=== SUCCESS ===")
+        if not wanted:
+            return "\n".join(log) + (
+                f"\n\nRESULT: {summary}. No values were read: call read_file "
+                "again with columns set to the ones you need."
+            )
+        rows = gdf[wanted].head(READ_FILE_ROW_LIMIT).to_csv(index=False)
+        cut = (
+            f" Only the first {READ_FILE_ROW_LIMIT} rows are shown."
+            if len(gdf) > READ_FILE_ROW_LIMIT
+            else ""
+        )
+        return "\n".join(log) + f"\n\nRESULT: {summary}.{cut}\n{rows}"
+
+    if func_name == "proximity_analysis":
+        point_coords = point_coords or [0.0, 0.0]
+        distance_m = distance_m or 5000.0
+
+        point = Point(point_coords[0], point_coords[1])
+        gdf_point = gpd.GeoDataFrame(geometry=[point], crs="EPSG:4326")
+        cities = read_layer_file(dataset_path)
+
+        gdf_point = gdf_point.to_crs("EPSG:32610")
+        cities = cities.to_crs("EPSG:32610")
+
+        matches = cities[cities.distance(gdf_point.geometry.iloc[0]) < distance_m]
+        if not matches.empty:
+            city = (
+                matches["NAME"].iloc[0] if "NAME" in matches.columns else "Unknown"
+            )
+            country = (
+                matches["SOV0NAME"].iloc[0]
+                if "SOV0NAME" in matches.columns
+                else "Unknown"
+            )
+            log.append(f"Found: {city}, {country}")
+            log.append("\n=== SUCCESS ===")
+            return (
+                "\n".join(log)
+                + f"\n\nRESULT: city={city},country={country},context=Found within {distance_m}m"
+            )
+        else:
+            log.append("No match found")
+            log.append("\n=== SUCCESS ===")
+            return (
+                "\n".join(log)
+                + "\n\nRESULT: city=Unknown,country=Unknown,context=No match"
+            )
+
+    result = getattr(gpd, func_name)(**kwargs)
+    log.append(f"Executed {func_name}")
+    log.append("\n=== SUCCESS ===")
+    return "\n".join(log) + f"\n\nRESULT: {str(result)}"
 
 
 # Required for auto-registration

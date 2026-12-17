@@ -20,63 +20,58 @@ def geocode_place(place_name: str) -> str:
     find_feature instead, not here.
     """
     import os
-    import traceback
 
     try:
-        try:
-            results = geocode(place_name)
-        except GeocoderUnavailable:
-            results = []
-        hit = _geokode_answer(results, place_name)
-        if hit is not None:
-            return _format_geokode(hit, place_name)
-        # held back so the place sources answer a query with no house number first
-        geokode_street = _format_geokode(results[0], place_name) if results else None
+        results = geocode(place_name)
+    except GeocoderUnavailable:
+        results = []
+    hit = _geokode_answer(results, place_name)
+    if hit is not None:
+        return _format_geokode(hit, place_name)
+    # held back so the place sources answer a query with no house number first
+    geokode_street = _format_geokode(results[0], place_name) if results else None
 
 
-        search_paths = natural_earth_dataset_paths("populated_places")
+    search_paths = natural_earth_dataset_paths("populated_places")
 
-        gdf = None
-        for path in search_paths:
-            if os.path.exists(path):
-                gdf = read_layer_file(path)
-                break
+    gdf = None
+    for path in search_paths:
+        if os.path.exists(path):
+            gdf = read_layer_file(path)
+            break
 
-        if gdf is None:
-            return _not_found(place_name, geokode_street)
+    if gdf is None:
+        return _not_found(place_name, geokode_street)
 
-        # Try exact match on NAME, then case-insensitive, then partial
-        name_col = next(
-            (c for c in gdf.columns if c.upper() in ("NAME", "NAME_EN")), None
-        )
-        if name_col is None:
-            return f"❌ Could not find name column. Columns: {list(gdf.columns)}"
+    # Try exact match on NAME, then case-insensitive, then partial
+    name_col = next(
+        (c for c in gdf.columns if c.upper() in ("NAME", "NAME_EN")), None
+    )
+    if name_col is None:
+        return f"❌ Could not find name column. Columns: {list(gdf.columns)}"
 
-        query = place_name.strip()
-        match = gdf[gdf[name_col].str.upper() == query.upper()]
-        if match.empty:
-            match = gdf[gdf[name_col].str.contains(query, case=False, na=False)]
+    query = place_name.strip()
+    match = gdf[gdf[name_col].str.upper() == query.upper()]
+    if match.empty:
+        match = gdf[gdf[name_col].str.contains(query, case=False, na=False)]
 
-        if match.empty:
-            return _not_found(place_name, geokode_street)
+    if match.empty:
+        return _not_found(place_name, geokode_street)
 
-        # Use the most populous match if there are multiple
-        pop_col = next((c for c in match.columns if "POP" in c.upper()), None)
-        if pop_col and len(match) > 1:
-            match = match.nlargest(1, pop_col)
-        else:
-            match = match.iloc[[0]]
+    # Use the most populous match if there are multiple
+    pop_col = next((c for c in match.columns if "POP" in c.upper()), None)
+    if pop_col and len(match) > 1:
+        match = match.nlargest(1, pop_col)
+    else:
+        match = match.iloc[[0]]
 
-        row = match.iloc[0]
-        lon = round(row.geometry.x, 4)
-        lat = round(row.geometry.y, 4)
-        country = row.get("SOV0NAME", row.get("ADM0NAME", "Unknown"))
-        name = row[name_col]
+    row = match.iloc[0]
+    lon = round(row.geometry.x, 4)
+    lat = round(row.geometry.y, 4)
+    country = row.get("SOV0NAME", row.get("ADM0NAME", "Unknown"))
+    name = row[name_col]
 
-        return f"✅ {name}, {country}: lon={lon}, lat={lat}"
-
-    except Exception as e:
-        return f"❌ Geocoding failed: {str(e)}\n{traceback.format_exc()}"
+    return f"✅ {name}, {country}: lon={lon}, lat={lat}"
 
 
 def _geokode_answer(results: list, place_name: str) -> dict | None:

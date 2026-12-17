@@ -1,14 +1,19 @@
+import json
 import multiprocessing
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import osmnx
 import pytest
 import requests
+from shapely.geometry import box
 
+from src.agents.tools._osm_features import osm_features_inside
 from src.core import external_pacing, utils
 from src.core.external_pacing import (
     SECONDS_BETWEEN_REQUESTS,
+    OverpassQueryFailed,
     PacedRequests,
     wait_for_turn,
 )
@@ -83,3 +88,57 @@ def test_osmnx_requests_wait_their_turn_once_the_geo_stack_is_loaded(
 
     assert isinstance(paced, PacedRequests)
     assert time.time() - started_at >= SECONDS_BETWEEN_REQUESTS
+
+
+TIMED_OUT = {
+    "elements": [],
+    "remark": 'runtime error: Query timed out in "query" at line 1 after 31 seconds.',
+}
+
+
+@pytest.fixture
+def overpass_answering(pacing_directory, monkeypatch):
+    servers = []
+
+    def start(answer):
+        class Overpass(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                body = json.dumps(answer).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Overpass)
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setattr(osmnx.settings, "requests_kwargs", {})
+        monkeypatch.setattr(osmnx.settings, "use_cache", False)
+        monkeypatch.setattr(osmnx.settings, "overpass_rate_limit", False)
+        monkeypatch.setattr(
+            osmnx.settings, "overpass_url", f"http://127.0.0.1:{server.server_port}/api"
+        )
+        utils.preload_geo_stack()
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def test_an_overpass_timeout_is_not_an_area_without_features(overpass_answering):
+    overpass_answering(TIMED_OUT)
+
+    with pytest.raises(OverpassQueryFailed, match="Query timed out"):
+        osm_features_inside(box(7.41, 43.73, 7.42, 43.74), {"amenity": "cafe"})
+
+
+def test_an_area_without_features_is_empty(overpass_answering):
+    overpass_answering({"elements": []})
+
+    assert osm_features_inside(box(7.41, 43.73, 7.42, 43.74), {"amenity": "cafe"}).empty

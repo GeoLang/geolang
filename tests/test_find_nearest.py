@@ -1,0 +1,86 @@
+import pathlib
+
+import geopandas as gpd
+import pytest
+from pyproj import Geod
+from shapely.geometry import Point, box
+
+from src.agents.tools.find_nearest import find_nearest
+from src.core import utils
+
+LAT, LON = 43.65, -79.38  # Toronto
+SCHOOL = (LON, LAT)
+FAR_SCHOOL = (LON + 0.2, LAT)
+STOPS = {
+    "close": (LON + 0.001, LAT),
+    "farther": (LON, LAT + 0.01),
+    "farthest": (LON - 0.05, LAT),
+}
+
+
+def ground_metres(one, other):
+    return Geod(ellps="WGS84").inv(*one, *other)[2]
+
+
+@pytest.fixture
+def outputs(tmp_path, monkeypatch):
+    monkeypatch.setenv("TOOL_EXEC_DIR", str(tmp_path))
+    monkeypatch.setattr(utils, "EXEC_DIR", str(tmp_path))
+    monkeypatch.setattr(utils, "OUTPUTS_ROOT", str(tmp_path / "outputs"))
+    monkeypatch.setattr(utils, "USER_DATA_ROOT", tmp_path / "user_data")
+    directory = pathlib.Path(utils.caller_outputs_dir())
+    half = 0.0005
+    gpd.GeoDataFrame(
+        {"name": ["school", "far school"]},
+        geometry=[
+            box(lon - half, lat - half, lon + half, lat + half)
+            for lon, lat in (SCHOOL, FAR_SCHOOL)
+        ],
+        crs="EPSG:4326",
+    ).to_file(directory / "schools.gpkg", driver="GPKG")
+    gpd.GeoDataFrame(
+        {"name": list(STOPS)},
+        geometry=[Point(position) for position in STOPS.values()],
+        crs="EPSG:4326",
+    ).to_file(directory / "stops.gpkg", driver="GPKG")
+    return directory
+
+
+def test_each_origin_gets_its_k_nearest_targets_in_order(outputs):
+    find_nearest("schools.gpkg", "stops.gpkg", k=2, output_filename="near")
+
+    rows = gpd.read_file(outputs / "near.gpkg")
+    school = rows[rows["name"] == "school"]
+    assert school["nearest_name"].tolist() == ["close", "farther"]
+    assert school["distance_m"].tolist() == pytest.approx(
+        [ground_metres(SCHOOL, STOPS["close"]), ground_metres(SCHOOL, STOPS["farther"])],
+        rel=0.001,
+    )
+    assert len(rows) == 4
+    # the origin keeps its own shape, not the centre the distance is measured from
+    assert set(rows.geometry.geom_type) == {"Polygon"}
+
+
+def test_an_origin_with_no_target_in_range_is_left_out_and_counted(outputs):
+    reply = find_nearest(
+        "schools.gpkg", "stops.gpkg", max_distance_km=2, output_filename="near"
+    )
+
+    assert gpd.read_file(outputs / "near.gpkg")["name"].tolist() == ["school"]
+    assert "1 origins have no target within 2km" in reply
+
+
+def test_more_neighbours_than_targets_returns_every_target_once(outputs):
+    find_nearest("schools.gpkg", "stops.gpkg", k=10, output_filename="near")
+
+    rows = gpd.read_file(outputs / "near.gpkg")
+    assert sorted(rows[rows["name"] == "school"]["nearest_name"]) == sorted(STOPS)
+
+
+def test_nothing_is_saved_when_no_origin_has_a_target_in_range(outputs):
+    reply = find_nearest(
+        "schools.gpkg", "stops.gpkg", max_distance_km=0.01, output_filename="near"
+    )
+
+    assert "nothing was saved" in reply
+    assert not (outputs / "near.gpkg").exists()

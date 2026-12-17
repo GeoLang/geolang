@@ -45,149 +45,142 @@ def voronoi(
     attributes. Call emit_ui_spec after with ui_type='map'.
     """
     import os
-    import traceback
     import re
 
-    try:
-        import geopandas as gpd
-        import numpy as np
-        from shapely.geometry import box
+    import geopandas as gpd
+    import numpy as np
+    from shapely.geometry import box
 
-        full_path = tool_input_path("input_path", input_path)
+    full_path = tool_input_path("input_path", input_path)
 
-        gdf = read_layer_file(full_path)
-        if gdf.empty:
-            return f"Layer is empty: {input_path}"
-        if len(gdf) < 3:
-            return f"Need at least 3 points for Voronoi tessellation (got {len(gdf)})."
+    gdf = read_layer_file(full_path)
+    if gdf.empty:
+        return f"Layer is empty: {input_path}"
+    if len(gdf) < 3:
+        return f"Need at least 3 points for Voronoi tessellation (got {len(gdf)})."
 
-        if gdf.crs is None:
-            gdf = gdf.set_crs("EPSG:4326")
-        gdf = gdf.to_crs("EPSG:4326")
+    if gdf.crs is None:
+        gdf = gdf.set_crs("EPSG:4326")
+    gdf = gdf.to_crs("EPSG:4326")
 
-        # Use centroids for non-point geometries
-        if not gdf.geometry.geom_type.str.contains("Point").all():
-            gdf = gdf.copy()
-            gdf["geometry"] = gdf.geometry.centroid
+    # Use centroids for non-point geometries
+    if not gdf.geometry.geom_type.str.contains("Point").all():
+        gdf = gdf.copy()
+        gdf["geometry"] = gdf.geometry.centroid
 
-        # Auto-detect label column
-        if not label_col:
-            for candidate in ("name", "NAME", "Name", "label", "title", "id"):
-                if candidate in gdf.columns:
-                    label_col = candidate
-                    break
-        if not label_col:
-            str_cols = gdf.select_dtypes(include="object").columns.tolist()
-            label_col = str_cols[0] if str_cols else None
+    # Auto-detect label column
+    if not label_col:
+        for candidate in ("name", "NAME", "Name", "label", "title", "id"):
+            if candidate in gdf.columns:
+                label_col = candidate
+                break
+    if not label_col:
+        str_cols = gdf.select_dtypes(include="object").columns.tolist()
+        label_col = str_cols[0] if str_cols else None
 
-        # Project to metric CRS
-        centroid = gdf.geometry.unary_union.centroid
-        utm_zone = int((centroid.x + 180) / 6) + 1
-        utm_epsg = 32600 + utm_zone if centroid.y >= 0 else 32700 + utm_zone
-        metric_crs = f"EPSG:{utm_epsg}"
+    # Project to metric CRS
+    centroid = gdf.geometry.unary_union.centroid
+    utm_zone = int((centroid.x + 180) / 6) + 1
+    utm_epsg = 32600 + utm_zone if centroid.y >= 0 else 32700 + utm_zone
+    metric_crs = f"EPSG:{utm_epsg}"
 
-        gdf_m = gdf.to_crs(metric_crs)
+    gdf_m = gdf.to_crs(metric_crs)
 
-        # Load or build clip boundary
-        if boundary_path:
-            bnd_full = tool_input_path("boundary_path", boundary_path)
-            bnd_gdf = read_layer_file(bnd_full).to_crs(metric_crs)
-            clip_poly = bnd_gdf.union_all()
-        else:
-            # Convex hull + 10% padding
-            hull = gdf_m.geometry.unary_union.convex_hull
-            minx, miny, maxx, maxy = hull.bounds
-            pad_x = (maxx - minx) * 0.1 or 1000
-            pad_y = (maxy - miny) * 0.1 or 1000
-            clip_poly = box(minx - pad_x, miny - pad_y, maxx + pad_x, maxy + pad_y)
+    # Load or build clip boundary
+    if boundary_path:
+        bnd_full = tool_input_path("boundary_path", boundary_path)
+        bnd_gdf = read_layer_file(bnd_full).to_crs(metric_crs)
+        clip_poly = bnd_gdf.union_all()
+    else:
+        # Convex hull + 10% padding
+        hull = gdf_m.geometry.unary_union.convex_hull
+        minx, miny, maxx, maxy = hull.bounds
+        pad_x = (maxx - minx) * 0.1 or 1000
+        pad_y = (maxy - miny) * 0.1 or 1000
+        clip_poly = box(minx - pad_x, miny - pad_y, maxx + pad_x, maxy + pad_y)
 
-        # Voronoi tessellation using scipy
-        from scipy.spatial import Voronoi as ScipyVoronoi
+    # Voronoi tessellation using scipy
+    from scipy.spatial import Voronoi as ScipyVoronoi
 
-        coords = np.array([(g.x, g.y) for g in gdf_m.geometry])
+    coords = np.array([(g.x, g.y) for g in gdf_m.geometry])
 
-        # Add far-away mirror points to ensure finite regions for edge points
-        cx, cy = coords[:, 0].mean(), coords[:, 1].mean()
-        minx, miny, maxx, maxy = clip_poly.union(box(*gdf_m.total_bounds)).bounds
-        radius = max(maxx - minx, maxy - miny) * 3
-        mirrors = np.array(
-            [
-                [cx + radius, cy],
-                [cx - radius, cy],
-                [cx, cy + radius],
-                [cx, cy - radius],
-            ]
-        )
-        all_coords = np.vstack([coords, mirrors])
-
-        vor = ScipyVoronoi(all_coords)
-
-        # Build one polygon per original (non-mirror) point
-        from shapely.geometry import Polygon as ShapelyPolygon
-
-        n_orig = len(coords)
-        polygons = []
-        for i in range(n_orig):
-            verts = vor.vertices[vor.regions[vor.point_region[i]]]
-            poly = ShapelyPolygon(verts)
-            if not poly.is_valid:
-                poly = poly.buffer(0)
-            polygons.append(poly.intersection(clip_poly))
-
-        # Build output GDF in metric CRS, then reproject to WGS84
-        out_rows = []
-        for i, poly in enumerate(polygons):
-            if poly.area == 0:
-                continue
-            row = {"geometry": poly}
-            if label_col and label_col in gdf.columns:
-                row["name"] = gdf.iloc[i][label_col]
-            # Copy all non-geometry columns
-            for col in gdf.columns:
-                if col != "geometry" and col != label_col:
-                    row[col] = gdf.iloc[i][col]
-            out_rows.append(row)
-
-        out_gdf = gpd.GeoDataFrame(out_rows, crs=metric_crs).to_crs("EPSG:4326")
-
-        # Sanitise column names
-        out_gdf.columns = [
-            re.sub(r"[^\w]", "_", str(c))[:60] if c != "geometry" else c
-            for c in out_gdf.columns
+    # Add far-away mirror points to ensure finite regions for edge points
+    cx, cy = coords[:, 0].mean(), coords[:, 1].mean()
+    minx, miny, maxx, maxy = clip_poly.union(box(*gdf_m.total_bounds)).bounds
+    radius = max(maxx - minx, maxy - miny) * 3
+    mirrors = np.array(
+        [
+            [cx + radius, cy],
+            [cx - radius, cy],
+            [cx, cy + radius],
+            [cx, cy - radius],
         ]
+    )
+    all_coords = np.vstack([coords, mirrors])
 
-        stem = os.path.splitext(os.path.basename(full_path))[0][:20]
-        if not output_filename:
-            output_filename = f"{stem}_voronoi"
-        if output_filename.lower().endswith(".gpkg"):
-            output_filename = output_filename[:-5]
+    vor = ScipyVoronoi(all_coords)
 
-        out_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
-        out_gdf.to_file(out_path, driver="GPKG")
+    # Build one polygon per original (non-mirror) point
+    from shapely.geometry import Polygon as ShapelyPolygon
 
-        bnd_note = (
-            f" Clipped to '{os.path.basename(boundary_path)}'."
-            if boundary_path
-            else " Clipped to convex hull of points."
-        )
-        left_out = len(gdf) - len(out_gdf)
-        left_out_note = (
-            f" {left_out} points are left out, their cells do not reach the boundary."
-            if left_out
-            else ""
-        )
-        lbl_note = f" Labelled by '{label_col}'." if label_col else ""
+    n_orig = len(coords)
+    polygons = []
+    for i in range(n_orig):
+        verts = vor.vertices[vor.regions[vor.point_region[i]]]
+        poly = ShapelyPolygon(verts)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        polygons.append(poly.intersection(clip_poly))
 
-        return (
-            f"Voronoi tessellation complete: {len(out_gdf)} cells from {len(gdf)} input points.{bnd_note}{left_out_note}{lbl_note} "
-            f"Saved to outputs/{output_filename}.gpkg. "
-            f"Each polygon shows the area closest to one input point."
-        )
+    # Build output GDF in metric CRS, then reproject to WGS84
+    out_rows = []
+    for i, poly in enumerate(polygons):
+        if poly.area == 0:
+            continue
+        row = {"geometry": poly}
+        if label_col and label_col in gdf.columns:
+            row["name"] = gdf.iloc[i][label_col]
+        # Copy all non-geometry columns
+        for col in gdf.columns:
+            if col != "geometry" and col != label_col:
+                row[col] = gdf.iloc[i][col]
+        out_rows.append(row)
 
-    except ImportError:
-        return "voronoi requires scipy. Install with: pip install scipy"
-    except Exception as e:
-        return f"voronoi failed: {str(e)}\n{traceback.format_exc()}"
+    out_gdf = gpd.GeoDataFrame(out_rows, crs=metric_crs).to_crs("EPSG:4326")
+
+    # Sanitise column names
+    out_gdf.columns = [
+        re.sub(r"[^\w]", "_", str(c))[:60] if c != "geometry" else c
+        for c in out_gdf.columns
+    ]
+
+    stem = os.path.splitext(os.path.basename(full_path))[0][:20]
+    if not output_filename:
+        output_filename = f"{stem}_voronoi"
+    if output_filename.lower().endswith(".gpkg"):
+        output_filename = output_filename[:-5]
+
+    out_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
+    out_gdf.to_file(out_path, driver="GPKG")
+
+    bnd_note = (
+        f" Clipped to '{os.path.basename(boundary_path)}'."
+        if boundary_path
+        else " Clipped to convex hull of points."
+    )
+    left_out = len(gdf) - len(out_gdf)
+    left_out_note = (
+        f" {left_out} points are left out, their cells do not reach the boundary."
+        if left_out
+        else ""
+    )
+    lbl_note = f" Labelled by '{label_col}'." if label_col else ""
+
+    return (
+        f"Voronoi tessellation complete: {len(out_gdf)} cells from {len(gdf)} input points.{bnd_note}{left_out_note}{lbl_note} "
+        f"Saved to outputs/{output_filename}.gpkg. "
+        f"Each polygon shows the area closest to one input point."
+    )
 
 
 TOOL_FUNCTION = voronoi

@@ -156,241 +156,235 @@ def download_osm_data(
     Returns the output path and feature count. Use this whenever the user asks
     for real-world data like buildings, roads, amenities, parks, or shops.
     """
-    import traceback
 
+    import osmnx as ox
+
+    dt = data_type.lower().strip()
+    tags = tags_for_category(dt)
+
+    named_feature_label = None
+    duplicates_dropped = 0
+    subdivided = False
+
+    if feature_name:
+        # "river" is a kind of thing, not the name of one, and geocoding it
+        # lands on whatever place happens to be called that
+        if feature_name.lower().strip() in OSM_TAG_MAP or feature_name.lower().strip() in OSM_TAG_KEYS:
+            return (
+                f"'{feature_name}' names a kind of feature, not one feature. "
+                f"For every {feature_name} in an area, pass data_type='{feature_name}' "
+                "with place_name. Keep feature_name for a proper name like "
+                "'River Thames' or 'M25'."
+            )
+        gdf, named_feature_label = _named_feature_gdf(feature_name, tags)
+        if gdf is None:
+            return named_feature_label
+        place_name = feature_name
+        _coord_download = True  # geometry already in hand, skip the area search
+    elif not place_name:
+        return "Give either place_name or feature_name."
+    else:
+        # If place_name looks like "lat,lon" coordinates, use point-based download
+        import re as _re
+
+        _coord_m = _re.match(
+            r"^\s*(-?\d+\.?\d*)[,\s]+(-?\d+\.?\d*)\s*$", place_name.strip()
+        )
+        if _coord_m:
+            _lat, _lon = float(_coord_m.group(1)), float(_coord_m.group(2))
+            place_name = f"{_lat},{_lon}"  # normalise for output filename
+        elif radius_m:
+            point = geocode_point(place_name)
+            if point is None:
+                return place_not_found(place_name)
+            _lat, _lon = point
+        else:
+            _lat = _lon = None
+        if _lat is not None:
+            # Skip place-boundary attempt, go straight to point+radius
+            if dt == "roads":
+                radius = radius_m or DEFAULT_ROADS_RADIUS_M
+                G = ox.graph_from_point(
+                    (_lat, _lon), dist=radius, network_type="all"
+                )
+                gdf = _road_edges(G)
+            else:
+                radius = radius_m or DEFAULT_RADIUS_M
+                gdf = ox.features_from_point((_lat, _lon), tags=tags, dist=radius)
+                if gdf.empty:
+                    return (
+                        f"No '{data_type}' features found within "
+                        f"{radius}m of {place_name}."
+                    )
+                gdf = gdf.reset_index(drop=True)
+            # Jump to post-processing
+            _coord_download = True
+        else:
+            _coord_download = False
+
+    # Build output path
+    if not output_filename:
+        safe_place = (
+            place_name.lower().replace(" ", "_").replace(",", "")[:20].strip("_")
+        )
+        safe_type = dt.replace("=", "_").replace(" ", "_")[:15]
+        output_filename = f"{safe_place}_{safe_type}"
+    # Strip .gpkg if already present to avoid double extension
+    if output_filename.lower().endswith(".gpkg"):
+        output_filename = output_filename[:-5]
+    output_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
+
+    # Download: the place's outline when it has one, point+radius for addresses
+    if not _coord_download:
+        import warnings
+        from shapely.geometry import box
+
+        results = geocode(place_name, limit=PLACE_CANDIDATES)
+        if not results:
+            return place_not_found(place_name)
+        place = first_outlined_hit(results)
+        if place is not None and place["bbox"] is not None:
+            area_km2 = geodesic_area_km2(box(*place["bbox"]))
+            if area_km2 > MAX_PLACE_AREA_KM2:
+                return (
+                    f"'{place_name}' covers {area_km2:,.0f} km2 and a full "
+                    f"{data_type} download is capped at {MAX_PLACE_AREA_KM2} "
+                    "km2. Pass a district-sized place_name, or radius_m to "
+                    "search around its centre."
+                )
+        outline = _polygon_outline(place)
+        centre = (results[0]["lat"], results[0]["lon"])
+
+        # osmnx splits an oversized area into sub-queries and says so only in a
+        # warning, which is the difference between a fast call and a slow one
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            if dt == "roads":
+                if outline is None:
+                    G = ox.graph_from_point(
+                        centre, dist=DEFAULT_ROADS_RADIUS_M, network_type="all"
+                    )
+                else:
+                    G = ox.graph_from_polygon(outline, network_type="all")
+                gdf = _road_edges(G)
+            else:
+                if outline is None:
+                    gdf = ox.features_from_point(
+                        centre, tags=tags, dist=ADDRESS_FALLBACK_RADIUS_M
+                    )
+                else:
+                    gdf = ox.features_from_polygon(outline, tags=tags)
+                if gdf.empty:
+                    return f"No '{data_type}' features found in {place_name}."
+                # sub-queries overlap, so the same way comes back once per tile
+                before = len(gdf)
+                gdf = gdf[~gdf.index.duplicated()]
+                duplicates_dropped = before - len(gdf)
+                gdf = gdf.reset_index(drop=True)
+
+        subdivided = any("sub-queries" in str(w.message) for w in caught)
+        for w in caught:
+            warnings.warn_explicit(
+                w.message, w.category, w.filename, w.lineno
+            )
+
+    if gdf.empty:
+        return f"No '{data_type}' features found in {place_name}."
+
+    # Drop columns with unhashable/complex types that break GPKG serialisation
+    drop_cols = []
+    for col in gdf.columns:
+        if col == "geometry":
+            continue
+        sample = gdf[col].dropna()
+        if len(sample) > 0 and isinstance(sample.iloc[0], (list, dict)):
+            drop_cols.append(col)
+    if drop_cols:
+        gdf = gdf.drop(columns=drop_cols)
+
+    # Coerce remaining object columns to string
+    for col in gdf.select_dtypes(include="object").columns:
+        if col != "geometry":
+            gdf[col] = gdf[col].astype(str)
+
+    # Sanitise column names — GPKG/fiona breaks on special chars, reserved words,
+    # very long names, or OSM tags like "FIXME", "addr:street", "name:en"
+    import re
+
+    rename_map = {}
+    seen = set()
+    for col in gdf.columns:
+        if col == "geometry":
+            continue
+        clean = re.sub(r"[^a-zA-Z0-9_]", "_", col)  # replace non-alphanumeric
+        clean = re.sub(r"_+", "_", clean).strip("_")  # collapse underscores
+        clean = clean[:60]  # GPKG max column name length
+        if not clean or clean[0].isdigit():
+            clean = "col_" + clean
+        # Ensure uniqueness
+        base, i = clean, 1
+        while clean in seen:
+            clean = f"{base}_{i}"
+            i += 1
+        seen.add(clean)
+        if clean != col:
+            rename_map[col] = clean
+    if rename_map:
+        gdf = gdf.rename(columns=rename_map)
+
+    # Ensure WGS84
+    if gdf.crs and gdf.crs.to_epsg() != 4326:
+        gdf = gdf.to_crs("EPSG:4326")
+
+    geom_counts = gdf.geometry.geom_type.value_counts()
+    if geom_counts.empty:
+        return f"Downloaded data for {place_name} but no valid geometries found."
 
     try:
-        import osmnx as ox
-
-        dt = data_type.lower().strip()
-        tags = tags_for_category(dt)
-
-        named_feature_label = None
-        duplicates_dropped = 0
-        subdivided = False
-
-        if feature_name:
-            # "river" is a kind of thing, not the name of one, and geocoding it
-            # lands on whatever place happens to be called that
-            if feature_name.lower().strip() in OSM_TAG_MAP or feature_name.lower().strip() in OSM_TAG_KEYS:
-                return (
-                    f"'{feature_name}' names a kind of feature, not one feature. "
-                    f"For every {feature_name} in an area, pass data_type='{feature_name}' "
-                    "with place_name. Keep feature_name for a proper name like "
-                    "'River Thames' or 'M25'."
-                )
-            gdf, named_feature_label = _named_feature_gdf(feature_name, tags)
-            if gdf is None:
-                return named_feature_label
-            place_name = feature_name
-            _coord_download = True  # geometry already in hand, skip the area search
-        elif not place_name:
-            return "Give either place_name or feature_name."
-        else:
-            # If place_name looks like "lat,lon" coordinates, use point-based download
-            import re as _re
-
-            _coord_m = _re.match(
-                r"^\s*(-?\d+\.?\d*)[,\s]+(-?\d+\.?\d*)\s*$", place_name.strip()
-            )
-            if _coord_m:
-                _lat, _lon = float(_coord_m.group(1)), float(_coord_m.group(2))
-                place_name = f"{_lat},{_lon}"  # normalise for output filename
-            elif radius_m:
-                point = geocode_point(place_name)
-                if point is None:
-                    return place_not_found(place_name)
-                _lat, _lon = point
-            else:
-                _lat = _lon = None
-            if _lat is not None:
-                # Skip place-boundary attempt, go straight to point+radius
-                if dt == "roads":
-                    radius = radius_m or DEFAULT_ROADS_RADIUS_M
-                    G = ox.graph_from_point(
-                        (_lat, _lon), dist=radius, network_type="all"
-                    )
-                    gdf = _road_edges(G)
-                else:
-                    radius = radius_m or DEFAULT_RADIUS_M
-                    gdf = ox.features_from_point((_lat, _lon), tags=tags, dist=radius)
-                    if gdf.empty:
-                        return (
-                            f"No '{data_type}' features found within "
-                            f"{radius}m of {place_name}."
-                        )
-                    gdf = gdf.reset_index(drop=True)
-                # Jump to post-processing
-                _coord_download = True
-            else:
-                _coord_download = False
-
-        # Build output path
-        if not output_filename:
-            safe_place = (
-                place_name.lower().replace(" ", "_").replace(",", "")[:20].strip("_")
-            )
-            safe_type = dt.replace("=", "_").replace(" ", "_")[:15]
-            output_filename = f"{safe_place}_{safe_type}"
-        # Strip .gpkg if already present to avoid double extension
-        if output_filename.lower().endswith(".gpkg"):
-            output_filename = output_filename[:-5]
-        output_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
-
-        # Download: the place's outline when it has one, point+radius for addresses
-        if not _coord_download:
-            import warnings
-            from shapely.geometry import box
-
-            results = geocode(place_name, limit=PLACE_CANDIDATES)
-            if not results:
-                return place_not_found(place_name)
-            place = first_outlined_hit(results)
-            if place is not None and place["bbox"] is not None:
-                area_km2 = geodesic_area_km2(box(*place["bbox"]))
-                if area_km2 > MAX_PLACE_AREA_KM2:
-                    return (
-                        f"'{place_name}' covers {area_km2:,.0f} km2 and a full "
-                        f"{data_type} download is capped at {MAX_PLACE_AREA_KM2} "
-                        "km2. Pass a district-sized place_name, or radius_m to "
-                        "search around its centre."
-                    )
-            outline = _polygon_outline(place)
-            centre = (results[0]["lat"], results[0]["lon"])
-
-            # osmnx splits an oversized area into sub-queries and says so only in a
-            # warning, which is the difference between a fast call and a slow one
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                if dt == "roads":
-                    if outline is None:
-                        G = ox.graph_from_point(
-                            centre, dist=DEFAULT_ROADS_RADIUS_M, network_type="all"
-                        )
-                    else:
-                        G = ox.graph_from_polygon(outline, network_type="all")
-                    gdf = _road_edges(G)
-                else:
-                    if outline is None:
-                        gdf = ox.features_from_point(
-                            centre, tags=tags, dist=ADDRESS_FALLBACK_RADIUS_M
-                        )
-                    else:
-                        gdf = ox.features_from_polygon(outline, tags=tags)
-                    if gdf.empty:
-                        return f"No '{data_type}' features found in {place_name}."
-                    # sub-queries overlap, so the same way comes back once per tile
-                    before = len(gdf)
-                    gdf = gdf[~gdf.index.duplicated()]
-                    duplicates_dropped = before - len(gdf)
-                    gdf = gdf.reset_index(drop=True)
-
-            subdivided = any("sub-queries" in str(w.message) for w in caught)
-            for w in caught:
-                warnings.warn_explicit(
-                    w.message, w.category, w.filename, w.lineno
-                )
-
-        if gdf.empty:
-            return f"No '{data_type}' features found in {place_name}."
-
-        # Drop columns with unhashable/complex types that break GPKG serialisation
-        drop_cols = []
-        for col in gdf.columns:
-            if col == "geometry":
-                continue
-            sample = gdf[col].dropna()
-            if len(sample) > 0 and isinstance(sample.iloc[0], (list, dict)):
-                drop_cols.append(col)
-        if drop_cols:
-            gdf = gdf.drop(columns=drop_cols)
-
-        # Coerce remaining object columns to string
-        for col in gdf.select_dtypes(include="object").columns:
-            if col != "geometry":
-                gdf[col] = gdf[col].astype(str)
-
-        # Sanitise column names — GPKG/fiona breaks on special chars, reserved words,
-        # very long names, or OSM tags like "FIXME", "addr:street", "name:en"
-        import re
-
-        rename_map = {}
-        seen = set()
-        for col in gdf.columns:
-            if col == "geometry":
-                continue
-            clean = re.sub(r"[^a-zA-Z0-9_]", "_", col)  # replace non-alphanumeric
-            clean = re.sub(r"_+", "_", clean).strip("_")  # collapse underscores
-            clean = clean[:60]  # GPKG max column name length
-            if not clean or clean[0].isdigit():
-                clean = "col_" + clean
-            # Ensure uniqueness
-            base, i = clean, 1
-            while clean in seen:
-                clean = f"{base}_{i}"
-                i += 1
-            seen.add(clean)
-            if clean != col:
-                rename_map[col] = clean
-        if rename_map:
-            gdf = gdf.rename(columns=rename_map)
-
-        # Ensure WGS84
-        if gdf.crs and gdf.crs.to_epsg() != 4326:
-            gdf = gdf.to_crs("EPSG:4326")
-
-        geom_counts = gdf.geometry.geom_type.value_counts()
-        if geom_counts.empty:
-            return f"Downloaded data for {place_name} but no valid geometries found."
-
-        try:
-            gdf.to_file(output_path, driver="GPKG")
-        except Exception:
-            # Last resort: keep only name, geometry and a handful of safe columns
-            keep = ["geometry"] + [
-                c
-                for c in ("name", "amenity", "shop", "building", "leisure")
-                if c in gdf.columns
-            ]
-            gdf[keep].to_file(output_path, driver="GPKG")
-
-        useful_cols = [c for c in gdf.columns if c not in ("geometry",)][:8]
-        source = (
-            f"{place_name} (OSM {named_feature_label}, whole feature)"
-            if named_feature_label
-            else place_name
-        )
-        type_counts = ", ".join(
-            f"{count} {geom_type}" for geom_type, count in geom_counts.items()
-        )
-        parts = [
-            f"Downloaded {len(gdf)} {data_type} features ({type_counts}) for {source}.",
-            f"Saved to outputs/{output_filename}.gpkg.",
+        gdf.to_file(output_path, driver="GPKG")
+    except Exception:
+        # Last resort: keep only name, geometry and a handful of safe columns
+        keep = ["geometry"] + [
+            c
+            for c in ("name", "amenity", "shop", "building", "leisure")
+            if c in gdf.columns
         ]
+        gdf[keep].to_file(output_path, driver="GPKG")
 
-        # length tells the caller at a glance whether they got the whole feature or
-        # a piece of it, which a feature count cannot
-        if "Line" in geom_counts.index[0]:
-            length_km = gdf.geometry.dropna().map(geodesic_length_km).sum()
-            parts.append(f"Total length: {length_km:,.1f} km.")
+    useful_cols = [c for c in gdf.columns if c not in ("geometry",)][:8]
+    source = (
+        f"{place_name} (OSM {named_feature_label}, whole feature)"
+        if named_feature_label
+        else place_name
+    )
+    type_counts = ", ".join(
+        f"{count} {geom_type}" for geom_type, count in geom_counts.items()
+    )
+    parts = [
+        f"Downloaded {len(gdf)} {data_type} features ({type_counts}) for {source}.",
+        f"Saved to outputs/{output_filename}.gpkg.",
+    ]
 
-        if duplicates_dropped:
-            parts.append(
-                f"Dropped {duplicates_dropped} duplicate features returned by "
-                "overlapping sub-queries."
-            )
-        if subdivided:
-            parts.append(
-                f"'{place_name}' exceeds the Overpass max query area, so it ran as "
-                "several sub-queries and was slow. The response is cached, so the "
-                "same request again will be fast. To fetch one named feature whole, "
-                "use feature_name instead."
-            )
-        parts.append(f"Key columns: {', '.join(useful_cols)}")
-        return " ".join(parts)
+    # length tells the caller at a glance whether they got the whole feature or
+    # a piece of it, which a feature count cannot
+    if "Line" in geom_counts.index[0]:
+        length_km = gdf.geometry.dropna().map(geodesic_length_km).sum()
+        parts.append(f"Total length: {length_km:,.1f} km.")
 
-    except Exception as e:
-        return f"OSM download failed: {str(e)}\n{traceback.format_exc()}"
+    if duplicates_dropped:
+        parts.append(
+            f"Dropped {duplicates_dropped} duplicate features returned by "
+            "overlapping sub-queries."
+        )
+    if subdivided:
+        parts.append(
+            f"'{place_name}' exceeds the Overpass max query area, so it ran as "
+            "several sub-queries and was slow. The response is cached, so the "
+            "same request again will be fast. To fetch one named feature whole, "
+            "use feature_name instead."
+        )
+    parts.append(f"Key columns: {', '.join(useful_cols)}")
+    return " ".join(parts)
 
 
 TOOL_FUNCTION = download_osm_data

@@ -44,6 +44,7 @@ from src.core.tool_executor import (
     downstream_token,
     execute_tool,
 )
+from src.core.tool_failures import is_tool_failure
 from src.core.user_token import bearer_token, user_token_scope
 
 logger = logging.getLogger(__name__)
@@ -242,8 +243,9 @@ def create_mcp_app(
             return _text_result(f"❌ Tool execution failed: {e}", is_error=True)
 
         text = str(result)
+        failed = is_tool_failure(text)
         if binding is None:
-            return _text_result(text)
+            return _text_result(text, is_error=failed)
 
         # the tool ran, so its result reaches the caller whatever the document
         # did: the write is reported beside it, never in place of it
@@ -254,10 +256,10 @@ def create_mcp_app(
                 binding, publish_token, params.name, text, read_geojson
             )
         if note is None:
-            return _text_result(text)
+            return _text_result(text, is_error=failed)
         return mcp_types.CallToolResult(
             content=[mcp_types.TextContent(text=text), mcp_types.TextContent(text=note)],
-            is_error=False,
+            is_error=failed,
         )
 
     server = Server(

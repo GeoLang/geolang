@@ -7,7 +7,7 @@ from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, P
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import linemerge, polygonize, unary_union
 
-from src.core.external_pacing import wait_for_turn
+from src.core.external_pacing import refuse_unfinished_answer, wait_for_turn
 
 GEOKODE_URL_ENV = "GEOKODE_URL"
 GEOKODE_TIMEOUT_SECONDS = 15
@@ -98,7 +98,9 @@ def osm_geometry(osm_type: str, osm_id: int) -> BaseGeometry:
         timeout=OVERPASS_REQUEST_TIMEOUT_SECONDS,
     )
     response.raise_for_status()
-    elements = response.json()["elements"]
+    answer = response.json()
+    refuse_unfinished_answer(answer)
+    elements = answer["elements"]
     if not elements:
         raise LookupError(f"Overpass has no {osm_type} {osm_id}.")
     element = elements[0]

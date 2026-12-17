@@ -221,6 +221,13 @@ def test_bad_arguments_come_back_as_an_error_result(open_mode, client):
     assert text_of(response).startswith("❌ Invalid arguments")
 
 
+def test_a_failure_the_tool_reports_as_text_is_an_error_result(open_mode, client):
+    response = call(client, "tools/call", {"name": "asset_readings", "arguments": {}})
+
+    assert text_of(response).startswith("ERROR: no live map is bound")
+    assert result_of(response)["isError"] is True
+
+
 def test_an_unknown_tool_is_a_protocol_error(open_mode, client):
     response = call(client, "tools/call", {"name": "no_such_tool", "arguments": {}})
 

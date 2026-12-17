@@ -100,6 +100,7 @@ from src.core.tool_executor import (
     execute_tool,
     report_configuration,
 )
+from src.core.tool_failures import is_tool_failure
 from src.core.user_token import bearer_token, user_token_scope
 from src.core.utils import (
     EXEC_DIR,
@@ -608,7 +609,7 @@ async def agent_event_stream(
                 if kind == "tool_return":
                     logger.info(f"TOOL RETURN: {event.get('name')} {content[:300]}")
                     # Surface tool errors as progress events so the user sees them
-                    if content.startswith("❌") or content.startswith("ERROR"):
+                    if is_tool_failure(content):
                         yield ("progress", content[:200].split("\n")[0])
                 else:
                     assistant_texts.append(content)

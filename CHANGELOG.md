@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tool printed the name.
 
 ### Fixed
+- 2026-12-17: `find_nearest` failed on every call, because the pinned geopandas
+  has no `k` for a nearest join. It works with `k` over 1 too, and leaves out an
+  origin with no target within `max_distance_km`, as its description says.
+- 2026-12-17: an Overpass query that ran out of time or memory is an error. Overpass
+  answers 200 with no elements, so the tools said the place has no such features.
+  `trade_area` now says when its OSM counts are empty because Overpass failed, and
+  counts 0 where there are none.
+- 2026-12-17: a tool that fails is marked as failed. 26 tools returned the exception
+  as ordinary text, so the nightly sweep passed them and an MCP client got
+  `isError: false`. They raise now, the traceback goes to the log only, and a reply
+  that starts with ❌ or ERROR counts as a failure in both places.
 - 2026-12-17: wrong answers that came back with no error.
   - `query_zonal_population` added nested isochrones together, so the people near
     the centre were counted once per ring, and answered 0 people for a raster that

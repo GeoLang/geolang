@@ -50,128 +50,82 @@ def find_nearest(
     travel distances.
     """
     import os
-    import traceback
+    import re
 
-    try:
-        import geopandas as gpd
+    import numpy as np
+    from scipy.spatial import cKDTree
 
-        orig_full = tool_input_path("origins_path", origins_path)
-        targ_full = tool_input_path("targets_path", targets_path)
+    origins = read_layer_file(tool_input_path("origins_path", origins_path))
+    targets = read_layer_file(tool_input_path("targets_path", targets_path))
+    origins = origins.set_crs("EPSG:4326") if origins.crs is None else origins
+    targets = targets.set_crs("EPSG:4326") if targets.crs is None else targets
+    origins = origins[~(origins.geometry.isna() | origins.geometry.is_empty)]
+    targets = targets[~(targets.geometry.isna() | targets.geometry.is_empty)]
+    if origins.empty:
+        raise ValueError(f"no feature in {origins_path} has a geometry")
+    if targets.empty:
+        raise ValueError(f"no feature in {targets_path} has a geometry")
 
-        gdf_orig = read_layer_file(orig_full)
-        gdf_targ = read_layer_file(targ_full)
-
-        if gdf_orig.empty:
-            return f"Origins layer is empty: {origins_path}"
-        if gdf_targ.empty:
-            return f"Targets layer is empty: {targets_path}"
-
-        if gdf_orig.crs is None:
-            gdf_orig = gdf_orig.set_crs("EPSG:4326")
-        if gdf_targ.crs is None:
-            gdf_targ = gdf_targ.set_crs("EPSG:4326")
-
-        # Project both to a metric CRS for accurate distance measurement
-        # Use UTM zone based on centroid of origins
-        centroid = gdf_orig.to_crs("EPSG:4326").geometry.unary_union.centroid
-        utm_zone = int((centroid.x + 180) / 6) + 1
-        hemisphere = "north" if centroid.y >= 0 else "south"
-        utm_epsg = 32600 + utm_zone if hemisphere == "north" else 32700 + utm_zone
-
-        gdf_orig_m = gdf_orig.to_crs(f"EPSG:{utm_epsg}")
-        gdf_targ_m = gdf_targ.to_crs(f"EPSG:{utm_epsg}")
-
-        # Use centroids for non-point geometries
-        if not gdf_orig_m.geometry.geom_type.str.contains("Point").all():
-            gdf_orig_m = gdf_orig_m.copy()
-            gdf_orig_m["geometry"] = gdf_orig_m.geometry.centroid
-        if not gdf_targ_m.geometry.geom_type.str.contains("Point").all():
-            gdf_targ_m = gdf_targ_m.copy()
-            gdf_targ_m["geometry"] = gdf_targ_m.geometry.centroid
-
-        k = max(1, min(k, 10))
-        max_dist_m = max_distance_km * 1000 if max_distance_km else None
-
-        # Prefix target columns to avoid collisions
-        targ_rename = {c: f"nearest_{c}" for c in gdf_targ_m.columns if c != "geometry"}
-        gdf_targ_m = gdf_targ_m.rename(columns=targ_rename)
-
-        joined = gpd.sjoin_nearest(
-            gdf_orig_m,
-            gdf_targ_m,
-            how="left",
-            max_distance=max_dist_m,
-            distance_col="distance_m",
-            k=k,
-        )
-
-        # Drop sjoin index columns
-        joined = joined.drop(
-            columns=[c for c in joined.columns if c.startswith("index_")],
-            errors="ignore",
-        )
-
-        # Round distance
-        if "distance_m" in joined.columns:
-            joined["distance_m"] = joined["distance_m"].round(1)
-            joined["distance_km"] = (joined["distance_m"] / 1000).round(3)
-
-        # Restore WGS84 geometry from original (not centroid)
-        joined = joined.set_geometry(
-            gdf_orig.to_crs(f"EPSG:{utm_epsg}").geometry.values
-        ).to_crs("EPSG:4326")
-
-        # Sanitise column names
-        import re
-
-        joined.columns = [
-            re.sub(r"[^\w]", "_", str(c))[:60] if c != "geometry" else c
-            for c in joined.columns
-        ]
-
-        if not output_filename:
-            orig_stem = os.path.splitext(os.path.basename(orig_full))[0][:14]
-            targ_stem = os.path.splitext(os.path.basename(targ_full))[0][:14]
-            output_filename = f"{orig_stem}_near_{targ_stem}"
-        if output_filename.lower().endswith(".gpkg"):
-            output_filename = output_filename[:-5]
-
-        output_path = tool_output_path(
-            "output_filename", f"{output_filename}.gpkg"
-        )
-        joined.to_file(output_path, driver="GPKG")
-
-        # Summary stats
-        valid = joined["distance_m"].dropna() if "distance_m" in joined.columns else []
-        if len(valid):
-            avg_km = round(float(valid.mean()) / 1000, 2)
-            max_km = round(float(valid.max()) / 1000, 2)
-            min_km = round(float(valid.min()) / 1000, 2)
-            dist_summary = (
-                f"Distances — min {min_km}km, avg {avg_km}km, max {max_km}km."
-            )
-        else:
-            dist_summary = "No matches found within the search radius."
-
-        unmatched = (
-            int(joined["distance_m"].isna().sum())
-            if "distance_m" in joined.columns
-            else 0
-        )
-        unmatched_note = (
-            f" {unmatched} origins had no target within {max_distance_km}km."
-            if unmatched
-            else ""
-        )
-
+    metric_crs = origins.estimate_utm_crs()
+    origin_points = origins.to_crs(metric_crs).geometry.centroid
+    target_points = targets.to_crs(metric_crs).geometry.centroid
+    k = max(1, min(k, 10))
+    # scipy answers a list of ranks with one column per rank, and inf where there is no match
+    distances, target_rows = cKDTree(
+        np.column_stack([target_points.x, target_points.y])
+    ).query(
+        np.column_stack([origin_points.x, origin_points.y]),
+        k=list(range(1, k + 1)),
+        distance_upper_bound=max_distance_km * 1000 if max_distance_km else np.inf,
+    )
+    matched_rows, matched_ranks = np.nonzero(np.isfinite(distances))
+    if not len(matched_rows):
         return (
-            f"Found nearest {os.path.basename(targ_full).replace('.gpkg','')} for "
-            f"{len(gdf_orig)} origins (k={k}). {dist_summary}{unmatched_note} "
-            f"Saved to outputs/{output_filename}.gpkg."
+            f"No feature of {targets_path} is within {max_distance_km}km of any "
+            f"feature of {origins_path}, so nothing was saved."
         )
 
-    except Exception as e:
-        return f"find_nearest failed: {str(e)}\n{traceback.format_exc()}"
+    nearest = (
+        targets.drop(columns=targets.geometry.name)
+        .iloc[target_rows[matched_rows, matched_ranks]]
+        .reset_index(drop=True)
+        .add_prefix("nearest_")
+    )
+    result = (
+        origins.iloc[matched_rows].reset_index(drop=True).to_crs("EPSG:4326").join(nearest)
+    )
+    matched_distances = distances[matched_rows, matched_ranks]
+    result["distance_m"] = matched_distances.round(1)
+    result["distance_km"] = (matched_distances / 1000).round(3)
+    result.columns = [
+        c if c == result.geometry.name else re.sub(r"[^\w]", "_", str(c))[:60]
+        for c in result.columns
+    ]
+
+    if not output_filename:
+        origins_stem = os.path.splitext(os.path.basename(origins_path))[0][:14]
+        targets_stem = os.path.splitext(os.path.basename(targets_path))[0][:14]
+        output_filename = f"{origins_stem}_near_{targets_stem}"
+    if output_filename.lower().endswith(".gpkg"):
+        output_filename = output_filename[:-5]
+    result.to_file(
+        tool_output_path("output_filename", f"{output_filename}.gpkg"), driver="GPKG"
+    )
+
+    matched_origins = len(set(matched_rows))
+    unmatched = len(origins) - matched_origins
+    unmatched_note = (
+        f" {unmatched} origins have no target within {max_distance_km}km and were left out."
+        if unmatched
+        else ""
+    )
+    return (
+        f"Found the nearest {os.path.splitext(os.path.basename(targets_path))[0]} for "
+        f"{matched_origins} origins (k={k}). Distances: min "
+        f"{matched_distances.min() / 1000:.2f}km, avg {matched_distances.mean() / 1000:.2f}km, "
+        f"max {matched_distances.max() / 1000:.2f}km.{unmatched_note} "
+        f"Saved to outputs/{output_filename}.gpkg."
+    )
 
 
 TOOL_FUNCTION = find_nearest

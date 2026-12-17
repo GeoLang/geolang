@@ -29,15 +29,13 @@ from pathlib import Path
 
 import httpx
 
+from src.core.tool_failures import is_tool_failure
 from tool_sweep.arguments import STAGED_LAYERS, SWEEP_ARGUMENTS, ToolSample
 
 DEFAULT_BASE_URL = "http://localhost:8080"
 DEFAULT_RESULTS = "outputs/tool_sweep.jsonl"
 TOKEN_ENV = "PLATFORM_TOKEN"
 MESSAGE_CHARS = 300
-# the error marker every tool returns its failures behind, and the one thing a
-# 200 body has to be read for: the route answers a tool exception with one
-ERROR_MARKER = "❌"
 # a tool announces the file it wrote as "Saved to outputs/<name>". Only that
 # form is collected: list_outputs prints every name already in the directory,
 # and the sweep must not delete files from someone else's run.
@@ -115,7 +113,7 @@ def run_tool(
     result = str(response.json().get("result") or "")
     if not result:
         return False, "empty result", seconds
-    if ERROR_MARKER in result:
+    if is_tool_failure(result):
         return False, result, seconds
     return True, result, seconds
 

@@ -42,7 +42,6 @@ def buffer_clip_dissolve(
     for a radius around a place asks for. With an input_path that layer is clipped
     to the buffer, optionally dissolved by a field, and the clipped layer is saved.
     """
-    import traceback
     import geopandas as gpd
     from shapely.geometry import Point
 
@@ -53,69 +52,65 @@ def buffer_clip_dissolve(
     # a refused path is the route's answer to give, not a tool failure string
     input_full = tool_input_path("input_path", input_path) if input_path else None
 
-    try:
-        # Build buffer polygon in metres around the centre
-        metric_crs = metric_crs_centred_on(center_lon, center_lat)
-        point = gpd.GeoDataFrame(
-            geometry=[Point(center_lon, center_lat)], crs=WGS84
-        ).to_crs(metric_crs)
-        buffer_geom = point.geometry.iloc[0].buffer(buffer_km * METRES_PER_KILOMETRE)
-        buffer_gdf = gpd.GeoDataFrame(
-            {
-                "center_lon": [center_lon],
-                "center_lat": [center_lat],
-                "buffer_km": [buffer_km],
-            },
-            geometry=[buffer_geom],
-            crs=metric_crs,
-        )
+    # Build buffer polygon in metres around the centre
+    metric_crs = metric_crs_centred_on(center_lon, center_lat)
+    point = gpd.GeoDataFrame(
+        geometry=[Point(center_lon, center_lat)], crs=WGS84
+    ).to_crs(metric_crs)
+    buffer_geom = point.geometry.iloc[0].buffer(buffer_km * METRES_PER_KILOMETRE)
+    buffer_gdf = gpd.GeoDataFrame(
+        {
+            "center_lon": [center_lon],
+            "center_lat": [center_lat],
+            "buffer_km": [buffer_km],
+        },
+        geometry=[buffer_geom],
+        crs=metric_crs,
+    )
 
-        if input_full is None:
-            buffer_gdf.to_crs(WGS84).to_file(output_path, driver="GPKG")
-            return (
-                f"✅ Done!\n"
-                f"Buffer polygon: {buffer_km}km around "
-                f"[{center_lon}, {center_lat}]\n"
-                f"Features: 1\n"
-                f"Saved to outputs/{output_filename}\n"
-                f"CRS: {WGS84}"
-            )
-
-        # Load and reproject input layer
-        gdf = read_layer_file(input_full)
-        if gdf.crs is None:
-            gdf = gdf.set_crs(WGS84)
-        gdf = gdf.to_crs(metric_crs)
-
-        # Clip
-        clipped = gpd.clip(gdf, buffer_gdf)
-        if clipped.empty:
-            return f"❌ No features found within {buffer_km}km of [{center_lon}, {center_lat}]"
-
-        # Optional dissolve
-        if dissolve_field and dissolve_field in clipped.columns:
-            clipped = clipped.dissolve(by=dissolve_field).reset_index()
-        elif dissolve_field:
-            available = list(clipped.columns)
-            return (
-                f"⚠️ Dissolve field '{dissolve_field}' not found.\n"
-                f"Available fields: {available}\n"
-                f"Re-run without dissolve_field or use one of the above."
-            )
-
-        # Reproject back to WGS84 and save
-        clipped = clipped.to_crs(WGS84)
-        clipped.to_file(output_path, driver="GPKG")
-
+    if input_full is None:
+        buffer_gdf.to_crs(WGS84).to_file(output_path, driver="GPKG")
         return (
             f"✅ Done!\n"
-            f"Features: {len(clipped)}\n"
+            f"Buffer polygon: {buffer_km}km around "
+            f"[{center_lon}, {center_lat}]\n"
+            f"Features: 1\n"
             f"Saved to outputs/{output_filename}\n"
             f"CRS: {WGS84}"
         )
 
-    except Exception as e:
-        return f"❌ buffer_clip_dissolve failed: {str(e)}\n{traceback.format_exc()}"
+    # Load and reproject input layer
+    gdf = read_layer_file(input_full)
+    if gdf.crs is None:
+        gdf = gdf.set_crs(WGS84)
+    gdf = gdf.to_crs(metric_crs)
+
+    # Clip
+    clipped = gpd.clip(gdf, buffer_gdf)
+    if clipped.empty:
+        return f"❌ No features found within {buffer_km}km of [{center_lon}, {center_lat}]"
+
+    # Optional dissolve
+    if dissolve_field and dissolve_field in clipped.columns:
+        clipped = clipped.dissolve(by=dissolve_field).reset_index()
+    elif dissolve_field:
+        available = list(clipped.columns)
+        return (
+            f"⚠️ Dissolve field '{dissolve_field}' not found.\n"
+            f"Available fields: {available}\n"
+            f"Re-run without dissolve_field or use one of the above."
+        )
+
+    # Reproject back to WGS84 and save
+    clipped = clipped.to_crs(WGS84)
+    clipped.to_file(output_path, driver="GPKG")
+
+    return (
+        f"✅ Done!\n"
+        f"Features: {len(clipped)}\n"
+        f"Saved to outputs/{output_filename}\n"
+        f"CRS: {WGS84}"
+    )
 
 
 TOOL_FUNCTION = buffer_clip_dissolve

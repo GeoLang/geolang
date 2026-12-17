@@ -21,86 +21,80 @@ def query_elevation(place_name: str, output_filename: str = None) -> str:
     grid. Also reports flood-risk context: below 10m is potential risk, below
     5m is high. Saves a point GPKG carrying the elevation.
     """
-    import traceback
 
+    import requests
+    import geopandas as gpd
+    from shapely.geometry import Point
 
-    try:
-        import requests
-        import geopandas as gpd
-        from shapely.geometry import Point
+    # Geocode — if place_name looks like "lat,lon" or "lat lon", parse directly
+    import re as _re
 
-        # Geocode — if place_name looks like "lat,lon" or "lat lon", parse directly
-        import re as _re
+    _coord_m = _re.match(
+        r"^\s*(-?\d+\.?\d*)[,\s]+(-?\d+\.?\d*)\s*$", place_name.strip()
+    )
+    if _coord_m:
+        lat, lon = float(_coord_m.group(1)), float(_coord_m.group(2))
+    else:
+        location = geocode_point(place_name)
+        if location is None:
+            return place_not_found(place_name)
+        lat, lon = location
 
-        _coord_m = _re.match(
-            r"^\s*(-?\d+\.?\d*)[,\s]+(-?\d+\.?\d*)\s*$", place_name.strip()
+    # Query OpenTopoData SRTM 90m — free, no key needed
+    url = f"https://api.opentopodata.org/v1/srtm90m?locations={lat},{lon}"
+    resp = requests.get(url, timeout=15)
+    resp.raise_for_status()
+    data = resp.json()
+
+    if data.get("status") != "OK" or not data.get("results"):
+        return f"Elevation query failed for {place_name}: {data.get('status', 'unknown error')}"
+
+    elevation_m = data["results"][0]["elevation"]
+    if elevation_m is None:
+        return f"No elevation data available for {place_name} (may be offshore or data gap)."
+
+    # Flood risk context
+    if elevation_m < 5:
+        flood_note = "HIGH flood risk — below 5m elevation."
+    elif elevation_m < 10:
+        flood_note = "Moderate flood risk — below 10m elevation, check Environment Agency flood maps."
+    elif elevation_m < 20:
+        flood_note = (
+            "Low flood risk — above 10m but worth checking local flood zone maps."
         )
-        if _coord_m:
-            lat, lon = float(_coord_m.group(1)), float(_coord_m.group(2))
-        else:
-            location = geocode_point(place_name)
-            if location is None:
-                return place_not_found(place_name)
-            lat, lon = location
+    else:
+        flood_note = "Minimal flood risk from sea-level flooding."
 
-        # Query OpenTopoData SRTM 90m — free, no key needed
-        url = f"https://api.opentopodata.org/v1/srtm90m?locations={lat},{lon}"
-        resp = requests.get(url, timeout=15)
-        resp.raise_for_status()
-        data = resp.json()
+    # Save point GPKG
+    if not output_filename:
+        safe = _re.sub(r"[^\w]", "_", place_name.lower())[:20].strip("_")
+        output_filename = f"{safe}_elevation"
 
-        if data.get("status") != "OK" or not data.get("results"):
-            return f"Elevation query failed for {place_name}: {data.get('status', 'unknown error')}"
+    gdf = gpd.GeoDataFrame(
+        [
+            {
+                "place": place_name,
+                "elevation_m": round(float(elevation_m), 1),
+                "flood_note": flood_note,
+                "lat": round(lat, 6),
+                "lon": round(lon, 6),
+            }
+        ],
+        geometry=[Point(lon, lat)],
+        crs="EPSG:4326",
+    )
+    # Strip .gpkg if already present to avoid double extension
+    if output_filename.lower().endswith(".gpkg"):
+        output_filename = output_filename[:-5]
+    output_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
+    gdf.to_file(output_path, driver="GPKG")
 
-        elevation_m = data["results"][0]["elevation"]
-        if elevation_m is None:
-            return f"No elevation data available for {place_name} (may be offshore or data gap)."
-
-        # Flood risk context
-        if elevation_m < 5:
-            flood_note = "HIGH flood risk — below 5m elevation."
-        elif elevation_m < 10:
-            flood_note = "Moderate flood risk — below 10m elevation, check Environment Agency flood maps."
-        elif elevation_m < 20:
-            flood_note = (
-                "Low flood risk — above 10m but worth checking local flood zone maps."
-            )
-        else:
-            flood_note = "Minimal flood risk from sea-level flooding."
-
-        # Save point GPKG
-        if not output_filename:
-            safe = _re.sub(r"[^\w]", "_", place_name.lower())[:20].strip("_")
-            output_filename = f"{safe}_elevation"
-
-        gdf = gpd.GeoDataFrame(
-            [
-                {
-                    "place": place_name,
-                    "elevation_m": round(float(elevation_m), 1),
-                    "flood_note": flood_note,
-                    "lat": round(lat, 6),
-                    "lon": round(lon, 6),
-                }
-            ],
-            geometry=[Point(lon, lat)],
-            crs="EPSG:4326",
-        )
-        # Strip .gpkg if already present to avoid double extension
-        if output_filename.lower().endswith(".gpkg"):
-            output_filename = output_filename[:-5]
-        output_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
-        gdf.to_file(output_path, driver="GPKG")
-
-        return (
-            f"Elevation at {place_name}: {elevation_m:.1f}m above sea level. "
-            f"{flood_note} "
-            f"Point saved to outputs/{output_filename}.gpkg. "
-            f"Center: lon={lon:.4f}, lat={lat:.4f}"
-        )
-
-    except Exception as e:
-        return f"Elevation query failed: {str(e)}\n{traceback.format_exc()}"
+    return (
+        f"Elevation at {place_name}: {elevation_m:.1f}m above sea level. "
+        f"{flood_note} "
+        f"Point saved to outputs/{output_filename}.gpkg. "
+        f"Center: lon={lon:.4f}, lat={lat:.4f}"
+    )
 
 
 TOOL_FUNCTION = query_elevation

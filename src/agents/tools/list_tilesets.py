@@ -63,53 +63,48 @@ def list_tilesets(search: str = None, category: str = None) -> str:
     Use this when the user asks what 3D layers, tilesets, imagery, terrain or
     buildings exist.
     """
-    import traceback
 
     from src.core.user_token import service_headers
 
     base_url = tiletopia_url()
     headers = service_headers()
 
-    try:
-        import requests
+    import requests
 
-        lines = []
+    lines = []
 
-        params = {"q": search} if search else {}
-        resp = requests.get(
-            f"{base_url}/api/v1/assets", params=params, headers=headers, timeout=15
-        )
-        resp.raise_for_status()
-        assets = resp.json()
-        if assets:
-            lines.append("Hosted assets (TileTopia):")
-            lines.extend(asset_line(asset) for asset in assets)
+    params = {"q": search} if search else {}
+    resp = requests.get(
+        f"{base_url}/api/v1/assets", params=params, headers=headers, timeout=15
+    )
+    resp.raise_for_status()
+    assets = resp.json()
+    if assets:
+        lines.append("Hosted assets (TileTopia):")
+        lines.extend(asset_line(asset) for asset in assets)
 
-        cat_params = {"category": category} if category else {}
-        resp = requests.get(
-            f"{base_url}/api/v1/catalog", params=cat_params, headers=headers, timeout=15
-        )
-        resp.raise_for_status()
-        catalog = [d for d in resp.json() if d.get("enabled", True)]
-        if catalog:
-            lines.append("Open data catalog:")
-            for d in catalog:
-                lines.append(
-                    f"  • {d.get('name')} ({d.get('category')}, {d.get('provider')}) "
-                    f"→ url: {d.get('url')}"
-                )
+    cat_params = {"category": category} if category else {}
+    resp = requests.get(
+        f"{base_url}/api/v1/catalog", params=cat_params, headers=headers, timeout=15
+    )
+    resp.raise_for_status()
+    catalog = [d for d in resp.json() if d.get("enabled", True)]
+    if catalog:
+        lines.append("Open data catalog:")
+        for d in catalog:
+            lines.append(
+                f"  • {d.get('name')} ({d.get('category')}, {d.get('provider')}) "
+                f"→ url: {d.get('url')}"
+            )
 
-        if not lines:
-            return "No tilesets available: TileTopia has no hosted assets or catalog entries."
+    if not lines:
+        return "No tilesets available: TileTopia has no hosted assets or catalog entries."
 
-        lines.append(
-            "Show a hosted asset with viewer_control(action='run'), the viewer "
-            "action named on its line and those arguments."
-        )
-        return "\n".join(lines)
-
-    except Exception as e:
-        return f"TileTopia listing failed: {str(e)}\n{traceback.format_exc()}"
+    lines.append(
+        "Show a hosted asset with viewer_control(action='run'), the viewer "
+        "action named on its line and those arguments."
+    )
+    return "\n".join(lines)
 
 
 TOOL_FUNCTION = list_tilesets

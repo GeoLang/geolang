@@ -9,6 +9,7 @@ import rasterio
 from rasterio.transform import from_origin
 
 from src.agents.tools.query_zonal_population import query_zonal_population
+from src.core.errors import PathRefused
 from tests.test_tools import (
     LAT,
     LON,
@@ -91,9 +92,7 @@ def test_a_named_raster_that_is_missing_is_not_swapped_for_the_default(tool_outp
     write_isochrones(tool_outputs, {5: 1000})
     _write_pop_raster(tmp_path / "ghsl_pop.tif")
 
-    result = query_zonal_population(
-        "isochrones.gpkg", "Leicester", ghsl_raster_path="survey_2025.tif"
-    )
-
-    assert "no file named 'survey_2025.tif'" in result
-    assert "people" not in result
+    with pytest.raises(PathRefused, match="no file named 'survey_2025.tif'"):
+        query_zonal_population(
+            "isochrones.gpkg", "Leicester", ghsl_raster_path="survey_2025.tif"
+        )

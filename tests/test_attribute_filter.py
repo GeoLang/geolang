@@ -117,17 +117,18 @@ def test_geopandas_api_filters_without_pandas_evaluator(tree, countries_frame, e
         filter_query="CONTINENT == 'Europe' and POP_EST > 6000000",
         output_path="rich_europe.gpkg",
     )
-    refused = geopandas_api(
-        function_name="filter",
-        dataset_path="countries.gpkg",
-        filter_query="NAME.__class__ == 'x'",
-        output_path="never.gpkg",
-    )
+    with pytest.raises(ValueError) as refused:
+        geopandas_api(
+            function_name="filter",
+            dataset_path="countries.gpkg",
+            filter_query="NAME.__class__ == 'x'",
+            output_path="never.gpkg",
+        )
 
     saved = gpd.read_file(Path(utils.caller_outputs_dir()) / "rich_europe.gpkg")
     assert "Filtered to 1 features" in result
     assert list(saved["NAME"]) == ["Switzerland"]
-    assert SUPPORTED_FILTERS in refused
+    assert SUPPORTED_FILTERS in str(refused.value)
     assert not (Path(utils.caller_outputs_dir()) / "never.gpkg").exists()
 
 

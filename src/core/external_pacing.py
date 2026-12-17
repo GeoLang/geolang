@@ -43,6 +43,23 @@ class PacedRequests(requests.auth.AuthBase):
         return request
 
 
+class OverpassQueryFailed(RuntimeError):
+    pass
+
+
+def refuse_unfinished_answer(answer: dict) -> None:
+    # overpass answers 200 to a query that ran out of time or memory, with part of the elements or none
+    remark = answer.get("remark", "")
+    if remark.startswith("runtime error"):
+        raise OverpassQueryFailed(f"Overpass did not finish the query: {remark}")
+
+
+def check_overpass_response(response: requests.Response, **_request_arguments) -> None:
+    # the overpass status page and its 429 and 504 pages are not json
+    if "json" in response.headers.get("Content-Type", ""):
+        refuse_unfinished_answer(response.json())
+
+
 # osmnx sends every overpass request with these keyword arguments
 def pace_osmnx_requests() -> None:
     import osmnx
@@ -50,4 +67,5 @@ def pace_osmnx_requests() -> None:
     osmnx.settings.requests_kwargs = {
         **osmnx.settings.requests_kwargs,
         "auth": PacedRequests(),
+        "hooks": {"response": check_overpass_response},
     }

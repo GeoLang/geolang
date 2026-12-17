@@ -58,7 +58,6 @@ def ptolemy_query(
     downloads: download_osm_data and download_natural_earth_dataset serve those.
     """
     import os
-    import traceback
 
     base_url = os.environ.get("PTOLEMY_URL", "http://ptolemy:3000").rstrip("/")
     api = f"{base_url}/api/v1"
@@ -69,154 +68,150 @@ def ptolemy_query(
     # headless run falls back on
     headers = service_headers("PTOLEMY_API_TOKEN")
 
-    try:
-        import requests
+    import requests
 
-        if action == "list_datasets":
-            resp = requests.get(f"{api}/datasets", headers=headers, timeout=15)
-            resp.raise_for_status()
-            datasets = resp.json()
-            if not datasets:
-                return "No datasets in the Ptolemy geodatabase yet."
-            lines = ["Ptolemy datasets:"]
-            for d in datasets:
-                lines.append(
-                    f"  • {d.get('name')} (id={d.get('id')}, "
-                    f"type={d.get('geometry_type')}, srid={d.get('srid')})"
-                )
-            lines.append("Use list_branches with a dataset_id to see its branches.")
-            return "\n".join(lines)
-
-        if action == "list_branches":
-            if not dataset_id:
-                return "ERROR: list_branches requires dataset_id."
-            resp = requests.get(
-                f"{api}/datasets/{dataset_id}/branches", headers=headers, timeout=15
+    if action == "list_datasets":
+        resp = requests.get(f"{api}/datasets", headers=headers, timeout=15)
+        resp.raise_for_status()
+        datasets = resp.json()
+        if not datasets:
+            return "No datasets in the Ptolemy geodatabase yet."
+        lines = ["Ptolemy datasets:"]
+        for d in datasets:
+            lines.append(
+                f"  • {d.get('name')} (id={d.get('id')}, "
+                f"type={d.get('geometry_type')}, srid={d.get('srid')})"
             )
-            resp.raise_for_status()
-            branches = resp.json()
-            if not branches:
-                return f"Dataset {dataset_id} has no branches."
-            lines = [f"Branches of dataset {dataset_id}:"]
-            for b in branches:
-                lines.append(f"  • {b.get('name')} (id={b.get('id')})")
-            lines.append("Use export or query_bbox with a branch_id to fetch features.")
-            return "\n".join(lines)
+        lines.append("Use list_branches with a dataset_id to see its branches.")
+        return "\n".join(lines)
 
-        if action == "export":
-            if not branch_id:
-                return "ERROR: export requires branch_id."
-            import geopandas as gpd
+    if action == "list_branches":
+        if not dataset_id:
+            return "ERROR: list_branches requires dataset_id."
+        resp = requests.get(
+            f"{api}/datasets/{dataset_id}/branches", headers=headers, timeout=15
+        )
+        resp.raise_for_status()
+        branches = resp.json()
+        if not branches:
+            return f"Dataset {dataset_id} has no branches."
+        lines = [f"Branches of dataset {dataset_id}:"]
+        for b in branches:
+            lines.append(f"  • {b.get('name')} (id={b.get('id')})")
+        lines.append("Use export or query_bbox with a branch_id to fetch features.")
+        return "\n".join(lines)
 
-            most = min(limit or EXPORT_MAXIMUM_FEATURES, EXPORT_MAXIMUM_FEATURES)
-            features = []
-            # one more than asked for shows whether the branch has more
-            while len(features) <= most:
-                page_size = min(PTOLEMY_PAGE_FEATURES, most + 1 - len(features))
-                resp = requests.get(
-                    f"{api}/branches/{branch_id}/export/geojson",
-                    params={"limit": page_size, "offset": len(features)},
-                    headers=headers,
-                    timeout=60,
-                )
-                resp.raise_for_status()
-                page = resp.json()["features"]
-                features.extend(page)
-                if len(page) < page_size:
-                    break
-            if not features:
-                return f"Branch {branch_id} has no features."
-            has_more = len(features) > most
-            if has_more and (limit is None or limit > EXPORT_MAXIMUM_FEATURES):
-                return (
-                    f"ERROR: branch {branch_id} has more than the "
-                    f"{EXPORT_MAXIMUM_FEATURES:,} features one export can hold. "
-                    "Fetch part of it with query_bbox, or pass a smaller limit."
-                )
-            features = features[:most]
-            # from_features drops each feature's top-level id
-            for feature in features:
-                feature["properties"] = {
-                    **(feature.get("properties") or {}),
-                    "ptolemy_id": feature.get("id"),
-                }
-            gdf = gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
-            name = output_filename or f"ptolemy_{branch_id[:8]}"
-            if name.lower().endswith(".gpkg"):
-                name = name[:-5]
-            out_path = tool_output_path("output_filename", f"{name}.gpkg")
-            gdf.to_file(out_path, driver="GPKG")
-            bounds = gdf.total_bounds
-            return (
-                f"Exported {len(gdf)} features from Ptolemy branch {branch_id} "
-                f"to outputs/{name}.gpkg. "
-                f"{MORE_FEATURES_NOTE if has_more else ''}"
-                f"Center: lon={(bounds[0] + bounds[2]) / 2:.4f}, "
-                f"lat={(bounds[1] + bounds[3]) / 2:.4f}"
-            )
+    if action == "export":
+        if not branch_id:
+            return "ERROR: export requires branch_id."
+        import geopandas as gpd
 
-        if action == "query_bbox":
-            if not branch_id:
-                return "ERROR: query_bbox requires branch_id."
-            if None in (min_lon, min_lat, max_lon, max_lat):
-                return "ERROR: query_bbox requires min_lon, min_lat, max_lon, max_lat."
-            import geopandas as gpd
-            from shapely import wkb as shapely_wkb
-
+        most = min(limit or EXPORT_MAXIMUM_FEATURES, EXPORT_MAXIMUM_FEATURES)
+        features = []
+        # one more than asked for shows whether the branch has more
+        while len(features) <= most:
+            page_size = min(PTOLEMY_PAGE_FEATURES, most + 1 - len(features))
             resp = requests.get(
-                f"{api}/branches/{branch_id}/features/bbox",
-                params={
-                    "min_x": min_lon,
-                    "min_y": min_lat,
-                    "max_x": max_lon,
-                    "max_y": max_lat,
-                    # one more than asked for shows whether the box holds more
-                    "limit": min(
-                        limit + 1 if limit else PTOLEMY_PAGE_FEATURES,
-                        PTOLEMY_PAGE_FEATURES,
-                    ),
-                },
+                f"{api}/branches/{branch_id}/export/geojson",
+                params={"limit": page_size, "offset": len(features)},
                 headers=headers,
                 timeout=60,
             )
             resp.raise_for_status()
-            feats = resp.json()
-            if not feats:
-                return "No features found in that bounding box."
-            has_more = limit is not None and len(feats) > limit
-            if len(feats) == PTOLEMY_PAGE_FEATURES and not has_more:
-                return (
-                    f"ERROR: that bounding box holds {PTOLEMY_PAGE_FEATURES:,} or more "
-                    "features, the most one request returns. Ask for a smaller box or "
-                    "a smaller limit."
-                )
-            feats = feats[:limit]
-            records = []
-            for f in feats:
-                props = dict(f.get("properties") or {})
-                props["ptolemy_id"] = f.get("id")
-                props["geometry"] = shapely_wkb.loads(bytes(f["geometry_wkb"]))
-                records.append(props)
-            gdf = gpd.GeoDataFrame(records, geometry="geometry", crs="EPSG:4326")
-            name = output_filename or f"ptolemy_bbox_{branch_id[:8]}"
-            if name.lower().endswith(".gpkg"):
-                name = name[:-5]
-            out_path = tool_output_path("output_filename", f"{name}.gpkg")
-            gdf.to_file(out_path, driver="GPKG")
+            page = resp.json()["features"]
+            features.extend(page)
+            if len(page) < page_size:
+                break
+        if not features:
+            return f"Branch {branch_id} has no features."
+        has_more = len(features) > most
+        if has_more and (limit is None or limit > EXPORT_MAXIMUM_FEATURES):
             return (
-                f"Fetched {len(gdf)} features from Ptolemy branch {branch_id} "
-                f"in bbox ({min_lon},{min_lat},{max_lon},{max_lat}), "
-                f"saved to outputs/{name}.gpkg. "
-                f"{MORE_FEATURES_NOTE if has_more else ''}"
+                f"ERROR: branch {branch_id} has more than the "
+                f"{EXPORT_MAXIMUM_FEATURES:,} features one export can hold. "
+                "Fetch part of it with query_bbox, or pass a smaller limit."
             )
-
+        features = features[:most]
+        # from_features drops each feature's top-level id
+        for feature in features:
+            feature["properties"] = {
+                **(feature.get("properties") or {}),
+                "ptolemy_id": feature.get("id"),
+            }
+        gdf = gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
+        name = output_filename or f"ptolemy_{branch_id[:8]}"
+        if name.lower().endswith(".gpkg"):
+            name = name[:-5]
+        out_path = tool_output_path("output_filename", f"{name}.gpkg")
+        gdf.to_file(out_path, driver="GPKG")
+        bounds = gdf.total_bounds
         return (
-            f"ERROR: Unknown action '{action}'. "
-            "Use list_datasets, list_branches, export, or query_bbox."
+            f"Exported {len(gdf)} features from Ptolemy branch {branch_id} "
+            f"to outputs/{name}.gpkg. "
+            f"{MORE_FEATURES_NOTE if has_more else ''}"
+            f"Center: lon={(bounds[0] + bounds[2]) / 2:.4f}, "
+            f"lat={(bounds[1] + bounds[3]) / 2:.4f}"
         )
 
-    except Exception as e:
-        return f"Ptolemy query failed: {str(e)}\n{traceback.format_exc()}"
+    if action == "query_bbox":
+        if not branch_id:
+            return "ERROR: query_bbox requires branch_id."
+        if None in (min_lon, min_lat, max_lon, max_lat):
+            return "ERROR: query_bbox requires min_lon, min_lat, max_lon, max_lat."
+        import geopandas as gpd
+        from shapely import wkb as shapely_wkb
+
+        resp = requests.get(
+            f"{api}/branches/{branch_id}/features/bbox",
+            params={
+                "min_x": min_lon,
+                "min_y": min_lat,
+                "max_x": max_lon,
+                "max_y": max_lat,
+                # one more than asked for shows whether the box holds more
+                "limit": min(
+                    limit + 1 if limit else PTOLEMY_PAGE_FEATURES,
+                    PTOLEMY_PAGE_FEATURES,
+                ),
+            },
+            headers=headers,
+            timeout=60,
+        )
+        resp.raise_for_status()
+        feats = resp.json()
+        if not feats:
+            return "No features found in that bounding box."
+        has_more = limit is not None and len(feats) > limit
+        if len(feats) == PTOLEMY_PAGE_FEATURES and not has_more:
+            return (
+                f"ERROR: that bounding box holds {PTOLEMY_PAGE_FEATURES:,} or more "
+                "features, the most one request returns. Ask for a smaller box or "
+                "a smaller limit."
+            )
+        feats = feats[:limit]
+        records = []
+        for f in feats:
+            props = dict(f.get("properties") or {})
+            props["ptolemy_id"] = f.get("id")
+            props["geometry"] = shapely_wkb.loads(bytes(f["geometry_wkb"]))
+            records.append(props)
+        gdf = gpd.GeoDataFrame(records, geometry="geometry", crs="EPSG:4326")
+        name = output_filename or f"ptolemy_bbox_{branch_id[:8]}"
+        if name.lower().endswith(".gpkg"):
+            name = name[:-5]
+        out_path = tool_output_path("output_filename", f"{name}.gpkg")
+        gdf.to_file(out_path, driver="GPKG")
+        return (
+            f"Fetched {len(gdf)} features from Ptolemy branch {branch_id} "
+            f"in bbox ({min_lon},{min_lat},{max_lon},{max_lat}), "
+            f"saved to outputs/{name}.gpkg. "
+            f"{MORE_FEATURES_NOTE if has_more else ''}"
+        )
+
+    return (
+        f"ERROR: Unknown action '{action}'. "
+        "Use list_datasets, list_branches, export, or query_bbox."
+    )
 
 
 TOOL_FUNCTION = ptolemy_query

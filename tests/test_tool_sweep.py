@@ -29,18 +29,20 @@ from src.agents.tool_imports import missing_packages
 from src.api import server
 from src.core import utils
 from src.core.qgis_session import QgisUnavailable, qgis_session
+from src.core.tool_failures import is_tool_failure
 from src.core.utils import caller_outputs_dir
 from tool_sweep.arguments import (
     POINTS_LAYER,
     STAGED_LAYERS,
     SWEEP_ARGUMENTS,
     SWEEP_MANIFEST_TOML,
+    ToolSample,
 )
 from tool_sweep.runner import (
-    ERROR_MARKER,
     approve_manifest,
     delete_outputs,
     output_names,
+    run_tool,
 )
 
 client = TestClient(server.app)
@@ -125,7 +127,24 @@ def test_offline_tool_runs_through_the_route(staged_layers, name):
 
     assert response.status_code == 200
     result = response.json()["result"]
-    assert result and ERROR_MARKER not in result, result[:400]
+    assert result and not is_tool_failure(result), result[:400]
+
+
+def test_the_sweep_fails_a_tool_that_could_not_read_its_layer(staged_layers):
+    ok, message, _ = run_tool(
+        client,
+        "clip_layer",
+        ToolSample(
+            args={
+                "input_path": "no_such_layer.gpkg",
+                "clip_path": POINTS_LAYER,
+                "output_filename": "never",
+            }
+        ),
+    )
+
+    assert not ok
+    assert "no_such_layer.gpkg" in message
 
 
 def test_the_sweeps_approve_step_reaches_the_route(staged_layers):
@@ -166,7 +185,7 @@ def test_geopandas_filter_announces_the_name_the_cleanup_reads(staged_layers):
 
     assert response.status_code == 200
     result = response.json()["result"]
-    assert ERROR_MARKER not in result, result[:400]
+    assert not is_tool_failure(result), result[:400]
     assert "Saved to outputs/sweep_filtered.gpkg" in result
     assert output_names(result) == ["sweep_filtered.gpkg"]
     assert (Path(caller_outputs_dir()) / "sweep_filtered.gpkg").exists()

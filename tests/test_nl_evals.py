@@ -18,6 +18,7 @@ from evals.platform_token import auth_headers
 from evals.runner import run_events, sibyl_refuses_the_token
 from src.agents.agent_manager import PERSONA
 from src.api.viewer_state import run_fields
+from src.core.tool_failures import is_tool_failure
 
 GEOLANG = os.environ.get("NL_EVAL_GEOLANG", "http://localhost:8080")
 VIEWER_FIXTURES = Path(__file__).resolve().parent.parent / "evals" / "viewer"
@@ -78,7 +79,7 @@ class RunResult:
 
     @property
     def failures(self) -> list[str]:
-        return [c for _, c in self.tool_returns if c.startswith("❌") or c.startswith("ERROR")]
+        return [c for _, c in self.tool_returns if is_tool_failure(c)]
 
     @property
     def ui_spec(self) -> dict | None:

@@ -163,16 +163,13 @@ def test_an_output_name_that_is_a_symlink_out_is_refused(tree):
     assert alices.read_bytes() == before
 
 
-def test_the_refusal_reaches_a_tool_that_reports_its_own_errors(tree):
-    """Most tools wrap the call, so the refusal has to survive as readable text."""
+def test_a_tool_raises_the_refusal_with_the_argument_it_is_about(tree):
     layer(outputs_of(BOB) / "points.gpkg")
     secret = layer(outputs_of(ALICE) / "secret.gpkg", "alice's")
 
     with caller_directory_scope(BOB):
-        result = spatial_join("points.gpkg", str(secret))
-
-    assert "absolute path" in result
-    assert "polygons_path" in result
+        with pytest.raises(utils.PathRefused, match="polygons_path.*absolute path"):
+            spatial_join("points.gpkg", str(secret))
 
 
 def test_a_refusal_survives_a_reload_of_the_module_that_raises_it(tree):

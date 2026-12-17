@@ -201,6 +201,23 @@ def test_trade_area_asks_each_service_once_and_counts_per_band(
         assert row["area_km2"] > 0
 
 
+def test_trade_area_says_when_overpass_did_not_answer(monkeypatch, stub_services):
+    monkeypatch.setitem(sys.modules, "osmnx", _RecordingOsmnx())
+    monkeypatch.setitem(sys.modules, "requests", _fake_valhalla([]))
+    _write_pop_raster(stub_services / "ghsl_pop.tif")
+
+    out = trade_area(
+        sites_path=_write_layer(_two_site_layer(), "candidates"),
+        travel_mode="driving",
+        minutes=BAND_MINUTES,
+        anchors="supermarkets",
+        output_filename="bands",
+    )
+
+    assert "Overpass failed (no OSM in tests)" in out, out
+    assert _read_output("bands")["anchor_supermarkets"].isna().all()
+
+
 def test_trade_area_weights_demographics_by_the_share_inside_the_band(
     monkeypatch, stub_services
 ):
