@@ -236,7 +236,7 @@ def test_a_symlinked_natural_earth_set_cannot_widen_the_boundary(tree):
     (exec_dir / "natural_earth_evil").symlink_to(outside)
 
     assert str(exec_dir / "natural_earth_evil") not in server.allowed_roots()
-    assert status_of(server.get_geojson("secret.txt")) == 404
+    assert status_of(asyncio.to_thread(server.get_geojson, "secret.txt")) == 404
 
 
 # ── /outputs ─────────────────────────────────────────────────────────────
@@ -644,38 +644,25 @@ def test_geojson_serves_a_file_from_outputs(client, tree):
     assert response.json()["features"][0]["properties"]["name"] == "depot"
 
 
-def test_geojson_serves_a_file_from_a_user_data_subdir(client, tree):
-    """An uploaded zip extracts into a subdir, so the search has to reach one."""
-    _, exec_dir, _ = tree
-    nested = user_data_of() / "nested"
-    nested.mkdir()
-    point(nested / "parcels.geojson", "parcel")
-
-    response = client.get("/geojson/parcels.geojson")
-
-    assert response.status_code == 200
-    assert response.json()["features"][0]["properties"]["name"] == "parcel"
-
-
 def test_geojson_refuses_a_traversal(tree):
     server, _, _ = tree
 
     # :path keeps the separators, so this is the one that really escaped before
-    assert status_of(server.get_geojson("../../outside/secret.txt")) == 404
-    assert status_of(server.get_geojson("../" * 12 + "etc/passwd")) == 404
+    assert status_of(asyncio.to_thread(server.get_geojson, "../../outside/secret.txt")) == 404
+    assert status_of(asyncio.to_thread(server.get_geojson, "../" * 12 + "etc/passwd")) == 404
 
 
 def test_geojson_refuses_an_absolute_path(tree):
     server, _, outside = tree
 
-    assert status_of(server.get_geojson(str(outside / "secret.txt"))) == 404
+    assert status_of(asyncio.to_thread(server.get_geojson, str(outside / "secret.txt"))) == 404
 
 
 def test_geojson_refuses_a_symlink_out_of_the_tree(tree):
     server, exec_dir, outside = tree
     (outputs_of() / "escape.geojson").symlink_to(outside / "secret.txt")
 
-    assert status_of(server.get_geojson("escape.geojson")) == 404
+    assert status_of(asyncio.to_thread(server.get_geojson, "escape.geojson")) == 404
 
 
 def test_geojson_does_not_echo_the_reader_error(client, tree):
@@ -798,14 +785,14 @@ def test_stats_reads_a_file_from_outputs(client, tree):
 def test_stats_refuses_a_traversal(tree):
     server, _, _ = tree
 
-    assert status_of(server.get_stats("../../outside/secret.txt")) == 404
-    assert status_of(server.get_stats("../" * 12 + "etc/passwd")) == 404
+    assert status_of(asyncio.to_thread(server.get_stats, "../../outside/secret.txt")) == 404
+    assert status_of(asyncio.to_thread(server.get_stats, "../" * 12 + "etc/passwd")) == 404
 
 
 def test_stats_refuses_an_absolute_path(tree):
     server, _, outside = tree
 
-    assert status_of(server.get_stats(str(outside / "secret.txt"))) == 404
+    assert status_of(asyncio.to_thread(server.get_stats, str(outside / "secret.txt"))) == 404
 
 
 def test_stats_does_not_echo_the_reader_error(client, tree):

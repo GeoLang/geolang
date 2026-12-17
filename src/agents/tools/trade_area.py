@@ -3,7 +3,7 @@ from typing import Optional
 from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_input_path_or_none, tool_output_path
 
-from ._isochrones import MODE_NETWORKS, isochrone_polygons
+from ._isochrones import isochrone_polygons
 from ._osm_features import osm_features_inside
 from ._osm_tags import (
     OSM_TAG_MAP,
@@ -14,6 +14,7 @@ from ._osm_tags import (
 )
 from ._population import population_inside
 from ._sites import resolve_sites
+from ._travel_modes import TravelMode
 
 
 class TradeAreaArgs(BaseModel):
@@ -41,10 +42,7 @@ class TradeAreaArgs(BaseModel):
             "and address when omitted."
         ),
     )
-    travel_mode: str = Field(
-        "driving",
-        description="'driving', 'walking', or 'cycling'.",
-    )
+    travel_mode: TravelMode = "driving"
     minutes: int = Field(
         10,
         description="Travel time in minutes, one band per site.",
@@ -97,6 +95,10 @@ def _count_intersecting(frame, polygon):
     return int(frame.geometry.intersects(polygon).sum())
 
 
+def _figure_column(column: str, aggregation: str) -> str:
+    return f"census_{column}_{aggregation}"
+
+
 def _demographic_figures(areas_metric, metric_crs, polygon, wanted):
     import geopandas as gpd
     import pandas as pd
@@ -105,23 +107,20 @@ def _demographic_figures(areas_metric, metric_crs, polygon, wanted):
         gpd.GeoSeries([polygon], crs="EPSG:4326").to_crs(metric_crs).iloc[0]
     )
     touching = areas_metric[areas_metric.geometry.intersects(trade_area_metric)]
-    if touching.empty:
-        return {column: None for column, _ in wanted}
-
     overlap = touching.geometry.intersection(trade_area_metric).area
     source_area = touching.geometry.area
     share = (overlap / source_area).where(source_area > 0, 0.0)
-    overlap_total = float(overlap.sum())
 
     figures = {}
     for column, aggregation in wanted:
-        values = pd.to_numeric(touching[column], errors="coerce")
-        if aggregation == "sum":
-            figures[column] = float((values * share).sum())
-        elif overlap_total > 0:
-            figures[column] = float((values * overlap).sum() / overlap_total)
-        else:
-            figures[column] = None
+        values = pd.to_numeric(touching[column], errors="coerce").dropna()
+        weights = (share if aggregation == "sum" else overlap)[values.index]
+        figure = None
+        if weights.sum() > 0:
+            figure = float((values * weights).sum())
+            if aggregation == "mean":
+                figure /= float(weights.sum())
+        figures[_figure_column(column, aggregation)] = figure
     return figures
 
 
@@ -155,13 +154,6 @@ def trade_area(
 
     import geopandas as gpd
     import pandas as pd
-
-    mode = travel_mode.lower().strip()
-    if mode not in MODE_NETWORKS:
-        return (
-            f"Unknown travel_mode '{travel_mode}'. "
-            f"Choose: {', '.join(MODE_NETWORKS)}."
-        )
 
     site_list = resolve_sites(sites, sites_path, name_column)
     if isinstance(site_list, str):
@@ -247,11 +239,17 @@ def trade_area(
         demographics_crs = demographics.estimate_utm_crs()
         demographics_metric = demographics.to_crs(demographics_crs)
 
+    incomplete_columns = [
+        column
+        for column in dict.fromkeys(column for column, _ in wanted_figures)
+        if pd.to_numeric(demographics_metric[column], errors="coerce").isna().any()
+    ]
+
     bands = []
     skipped = []
     for site in site_list:
         rings = isochrone_polygons(
-            site["lat"], site["lon"], mode, [minutes], "auto"
+            site["lat"], site["lon"], travel_mode, [minutes], "auto"
         )
         if isinstance(rings, str):
             return rings
@@ -261,9 +259,9 @@ def trade_area(
         bands.append((site, rings[0]))
 
     if not bands:
-        return (
-            f"No {mode} trade area came back for any site "
-            f"({', '.join(skipped)}), so nothing was saved."
+        raise ValueError(
+            f"no {travel_mode} trade area came back for any site "
+            f"({', '.join(skipped)}), so nothing was saved"
         )
 
     query_tags = merge_tags(
@@ -339,7 +337,7 @@ def trade_area(
     figure_columns = (
         ["population", "competitors"]
         + [f"anchor_{category}" for category in anchor_categories]
-        + [column for column, _ in wanted_figures]
+        + [_figure_column(*wanted) for wanted in wanted_figures]
     )
     for column in figure_columns:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
@@ -383,11 +381,17 @@ def trade_area(
         if skipped
         else ""
     )
+    census_note = (
+        f" Census areas with no value for {', '.join(incomplete_columns)} are left "
+        "out of its figures."
+        if incomplete_columns
+        else ""
+    )
     summary = (
         f"Trade areas for {counted} site{'' if counted == 1 else 's'}: "
-        f"{minutes} minute {mode} bands with population, competitors and anchors "
+        f"{minutes} minute {travel_mode} bands with population, competitors and anchors "
         f"counted inside each. Saved to outputs/{output_filename}.gpkg."
-        f"{skipped_note}{overpass_note}"
+        f"{skipped_note}{census_note}{overpass_note}"
     )
     closing = (
         "Call emit_ui_spec with ui_type='map' and shade it by passing "

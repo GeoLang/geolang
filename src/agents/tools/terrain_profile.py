@@ -85,15 +85,19 @@ def terrain_profile(
     data = resp.json()
 
     if data.get("status") != "OK":
-        return f"Elevation API error: {data.get('status', 'unknown')}"
+        raise ValueError(f"OpenTopoData answered {data.get('status', 'unknown')}")
 
-    elevations = []
-    for r in data.get("results", []):
-        elev = r.get("elevation")
-        elevations.append(float(elev) if elev is not None else 0.0)
-
-    if not elevations:
-        return "No elevation data returned for this transect."
+    # opentopodata answers null where SRTM has no tile, float turns None into nan
+    elev_arr = np.array([r["elevation"] for r in data["results"]], dtype=float)
+    measured = elev_arr[~np.isnan(elev_arr)]
+    if not len(measured):
+        raise ValueError(
+            f"no elevation between {start_place} and {end_place}: SRTM covers land "
+            "between 60 degrees south and 60 degrees north"
+        )
+    steps = np.diff(measured)
+    climb = float(steps[steps > 0].sum())
+    descent = float(np.abs(steps[steps < 0]).sum())
 
     # Compute approximate distance along the transect
     import math as _math
@@ -107,12 +111,14 @@ def terrain_profile(
         * _math.sin(_dLon / 2) ** 2
     )
     total_km = 6371.0 * 2 * _math.atan2(_math.sqrt(_a), _math.sqrt(1 - _a))
-    distances = np.linspace(0, total_km, len(elevations))
+    distances = np.linspace(0, total_km, len(elev_arr))
 
-    elev_arr = np.array(elevations)
-    elev_min = float(elev_arr.min())
-    elev_max = float(elev_arr.max())
-    elev_mean = float(elev_arr.mean())
+    elev_min = float(measured.min())
+    elev_max = float(measured.max())
+    elev_mean = float(measured.mean())
+
+    def elevation_text(elevation):
+        return "no data" if np.isnan(elevation) else f"{elevation:.0f}m"
 
     # ── Plot ────────────────────────────────────────────────────────────
     fig, ax = plt.subplots(figsize=(10, 4), facecolor="#0f1117")
@@ -131,7 +137,7 @@ def terrain_profile(
         color="#10b981",
         s=60,
         zorder=5,
-        label=f"Start: {start_place[:30]} ({elev_arr[0]:.0f}m)",
+        label=f"Start: {start_place[:30]} ({elevation_text(elev_arr[0])})",
     )
     ax.scatter(
         [distances[-1]],
@@ -139,11 +145,11 @@ def terrain_profile(
         color="#f59e0b",
         s=60,
         zorder=5,
-        label=f"End: {end_place[:30]} ({elev_arr[-1]:.0f}m)",
+        label=f"End: {end_place[:30]} ({elevation_text(elev_arr[-1])})",
     )
 
     # Peak marker
-    peak_idx = int(np.argmax(elev_arr))
+    peak_idx = int(np.nanargmax(elev_arr))
     ax.scatter(
         [distances[peak_idx]],
         [elev_arr[peak_idx]],
@@ -168,8 +174,7 @@ def terrain_profile(
     stats_text = (
         f"Total distance: {total_km:.1f}km  |  "
         f"Min: {elev_min:.0f}m  Max: {elev_max:.0f}m  Mean: {elev_mean:.0f}m  |  "
-        f"Gain: {max(0, elev_arr[-1]-elev_arr[0]):.0f}m  "
-        f"Loss: {max(0, elev_arr[0]-elev_arr[-1]):.0f}m"
+        f"Gain: {climb:.0f}m  Loss: {descent:.0f}m"
     )
     ax.text(
         0.5,
@@ -220,7 +225,7 @@ def terrain_profile(
                     "elevation_m": round(float(e), 1),
                     "geometry": Point(lo, la),
                 }
-                for d, e, la, lo in zip(distances, elevations, lats, lons)
+                for d, e, la, lo in zip(distances, elev_arr, lats, lons)
             ],
             crs="EPSG:4326",
         )
@@ -242,10 +247,18 @@ def terrain_profile(
     except Exception:
         pass
 
+    samples_without_elevation = len(elev_arr) - len(measured)
+    gap_note = (
+        f"{samples_without_elevation} samples have no SRTM elevation and are left as "
+        "gaps. "
+        if samples_without_elevation
+        else ""
+    )
     return (
         f"Terrain profile from '{start_place}' to '{end_place}': "
         f"{total_km:.1f}km transect, {n_samples} samples. "
-        f"Elevation — min: {elev_min:.0f}m, max: {elev_max:.0f}m, mean: {elev_mean:.0f}m. "
+        f"Elevation — min: {elev_min:.0f}m, max: {elev_max:.0f}m, mean: {elev_mean:.0f}m, "
+        f"gain: {climb:.0f}m, loss: {descent:.0f}m. {gap_note}"
         f"Saved to outputs/{output_filename}.png. "
         f"Call emit_ui_spec with ui_type='image', image_path='outputs/{output_filename}.png'."
     )

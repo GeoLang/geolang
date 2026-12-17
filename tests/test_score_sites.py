@@ -168,6 +168,27 @@ def test_green_space_is_the_share_of_the_kilometre_around_the_site(monkeypatch, 
     assert scores.loc["north", "green_space_raw"] == 0
 
 
+def test_a_place_with_two_matching_tags_is_counted_once(monkeypatch, tool_outputs):
+    places = gpd.GeoDataFrame(
+        [
+            {"amenity": "cafe", "shop": "coffee"},
+            {"amenity": "restaurant"},
+            {"shop": "books"},
+            {"highway": "bus_stop", "public_transport": "platform"},
+            {"railway": "station", "public_transport": "station"},
+        ],
+        geometry=[Point(LON, LAT)] * 5,
+        crs="EPSG:4326",
+    )
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(places, NO_MATCH))
+
+    score_sites(sites=SITES, criteria="amenities,transport", output_filename="scores")
+
+    scores = read_scores(tool_outputs)
+    assert scores["amenities_raw"].to_dict() == {"south": 3, "north": 0}
+    assert scores["transport_raw"].to_dict() == {"south": 2, "north": 0}
+
+
 @pytest.mark.parametrize(
     ("criteria", "refusal"),
     [

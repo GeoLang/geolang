@@ -24,7 +24,10 @@ class DownloadNaturalEarthArgs(BaseModel):
     dataset: str = Field(
         "populated_places",
         pattern=r"^[a-z0-9_]+$",
-        description="Natural Earth dataset name, e.g. 'admin_0_countries'.",
+        description=(
+            "Natural Earth dataset name, e.g. 'admin_0_countries', "
+            "'rivers_lake_centerlines', 'lakes', 'coastline' or 'ocean'."
+        ),
     )
     filter_query: Optional[str] = Field(
         None,
@@ -44,14 +47,29 @@ class DownloadNaturalEarthArgs(BaseModel):
     )
 
 
+# natural earth keeps rivers, lakes and coasts under physical, the rest under cultural
+NATURAL_EARTH_THEMES = ("cultural", "physical")
+
+
 def download_into(output_dir: str, scale: str, dataset: str) -> str | None:
     import requests
 
-    url = f"https://naturalearth.s3.amazonaws.com/{scale}_cultural/ne_{scale}_{dataset}.zip"
     zip_path = os.path.join(output_dir, f"ne_{scale}_{dataset}.zip")
     os.makedirs(output_dir, exist_ok=True)
-    response = requests.get(url, stream=True, timeout=60)
-    response.raise_for_status()
+    for theme in NATURAL_EARTH_THEMES:
+        response = requests.get(
+            f"https://naturalearth.s3.amazonaws.com/{scale}_{theme}/ne_{scale}_{dataset}.zip",
+            stream=True,
+            timeout=60,
+        )
+        try:
+            response.raise_for_status()
+            break
+        except requests.HTTPError as error:
+            if error.response.status_code != 404:
+                raise
+    else:
+        raise ValueError(f"Natural Earth has no {dataset} dataset at {scale}")
 
     with open(zip_path, "wb") as f:
         for chunk in response.iter_content(chunk_size=8192):

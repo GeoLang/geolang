@@ -73,12 +73,4 @@ It declares `TOOL_RUNS_CALLER_CODE = True`, because the SQL runs in whichever br
 
 ## Results back to the agent
 
-A catalogue action the viewer marks `reads` does come back: the viewer posts its answer as the next run's user message, `Result of <name>: <text>`. `sql_query` is not a catalogue action, so its result does not.
-
-The viewer keeps the last 20 SQL result summaries on `window.__viewtopiaSqlResults` and dispatches a `viewtopia:sql_result` CustomEvent, but the agent cannot read them. If the agent needs result rows for a follow-up turn, the options are:
-
-1. **Refine by SQL**: the agent emits a more selective `sql_query` instead of asking for raw rows.
-2. **Result echo route**: add `POST /chat/sql_result` here, have ViewTopia post the summary to it, and append it to the sibyl session the way `/upload` and `/draw` do.
-3. **Tool-call return value**: if the viewer ever answers tool calls directly, the result comes back as the call's return.
-
-None is built. Option 2 is the smallest change.
+A catalogue action the viewer marks `reads` comes back: the viewer posts its answer as the next run's user message, `Result of <name>: <text>`. `sql_query` comes back the same way, as `Result of sql_query: ...` with the row count and the first 5 rows, or as `sql_query failed: ...` with the error.

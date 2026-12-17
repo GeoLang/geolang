@@ -71,6 +71,8 @@ def spatial_join(
         how = "inner"
 
     joined = gpd.sjoin(gdf_pts, gdf_poly, how=how, predicate="within")
+    # sjoin repeats the row index of a feature for every polygon around it
+    n_in = joined.index[joined["index_right"].notna()].nunique()
 
     # Drop the index_right column added by sjoin
     joined = joined.drop(
@@ -106,12 +108,18 @@ def spatial_join(
     )
     joined.to_file(output_path, driver="GPKG")
 
-    n_in = len(joined)
     n_total = len(gdf_pts)
     poly_cols = [c for c in gdf_poly.columns if c != "geometry"][:5]
 
+    repeated_note = (
+        f"The layer has {len(joined)} rows, one for each polygon a feature is in. "
+        if joined.index.has_duplicates
+        else ""
+    )
+
     return (
         f"Spatial join complete: {n_in} of {n_total} features fall within the polygon(s). "
+        f"{repeated_note}"
         f"Polygon attributes added: {', '.join(poly_cols) if poly_cols else 'none'}. "
         f"Saved to outputs/{output_filename}.gpkg."
     )

@@ -3,6 +3,8 @@ from typing import Optional
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import tool_output_path
 
+from ._travel_modes import TravelMode
+
 
 class ComputeRouteArgs(BaseModel):
     origin: str = Field(
@@ -13,10 +15,7 @@ class ComputeRouteArgs(BaseModel):
         ...,
         description="End, as a place name or address.",
     )
-    travel_mode: str = Field(
-        "driving",
-        description="'driving', 'cycling', or 'walking'.",
-    )
+    travel_mode: TravelMode = "driving"
     alternatives: bool = Field(
         False,
         description="Ask for up to 3 alternative routes to compare.",
@@ -70,7 +69,7 @@ def compute_route(
                 params={
                     "from": f"{orig_lat},{orig_lon}",
                     "to": f"{dest_lat},{dest_lon}",
-                    "profile": profile_map.get(travel_mode.lower(), "car"),
+                    "profile": profile_map[travel_mode],
                 },
                 timeout=15,
             )
@@ -140,7 +139,7 @@ def compute_route(
             pass  # itinera unavailable or outside its extract: fall back to Valhalla
 
     costing_map = {"driving": "auto", "cycling": "bicycle", "walking": "pedestrian"}
-    costing = costing_map.get(travel_mode.lower(), "auto")
+    costing = costing_map[travel_mode]
 
     # Valhalla route request
     valhalla_url = "https://valhalla1.openstreetmap.de/route"

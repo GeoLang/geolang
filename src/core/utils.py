@@ -246,10 +246,6 @@ def allowed_roots() -> list[str]:
     `EXEC_DIR` is deliberately not listed, and neither are the two roots that
     hold one directory per caller. Each is a parent of everybody's files, so a
     name like `outputs/<their-directory>/layer.gpkg` would resolve.
-
-    user_data subdirs are deliberately not listed either. Confinement to the
-    caller's own directory covers them, and a subdir that is itself a symlink
-    must not be able to widen the boundary.
     """
     return [caller_outputs_dir(), caller_user_data_dir(), *natural_earth_dirs()]
 
@@ -258,16 +254,9 @@ def layer_search_dirs() -> list[str]:
     """Where a layer is looked up: the caller's own two directories, then the sets.
 
     The routes and the tools read through this one list, so what one of them can
-    reach cannot drift from what the other can. The subdirs are searched because
-    an uploaded zip extracts into one.
+    reach cannot drift from what the other can.
     """
-    user_data = Path(caller_user_data_dir())
-    return [
-        caller_outputs_dir(),
-        str(user_data),
-        *[str(p) for p in user_data.rglob("*") if p.is_dir()],
-        *natural_earth_dirs(),
-    ]
+    return [caller_outputs_dir(), caller_user_data_dir(), *natural_earth_dirs()]
 
 
 def name_candidates(filename: str) -> list[str]:
@@ -283,6 +272,7 @@ def name_candidates(filename: str) -> list[str]:
     return names
 
 
+POPULATION_DIRECTORY_NAME = "population"
 POPULATION_RASTER_NAMES = (
     "ghsl_pop.tif",
     "GHS_POP.tif",
@@ -294,14 +284,19 @@ POPULATION_RASTER_NAMES = (
 def population_raster_path() -> str | None:
     """The caller's own GHS-POP raster, else the shared one, else None.
 
-    The tree root is searched because that is where a deployment drops the
-    shared copy, and the names are fixed here rather than taken from a caller,
-    so nothing a caller writes chooses what is opened there. The `user_data`
-    root is not searched: since it became one directory per caller it is a
-    parent of everybody's uploads rather than a place a deployment puts
-    reference data.
+    The tree root and its `population` directory are searched because that is
+    where a deployment puts the shared copy, and the names are fixed here
+    rather than taken from a caller, so nothing a caller writes chooses what is
+    opened there. The `user_data` root is not searched: since it became one
+    directory per caller it is a parent of everybody's uploads rather than a
+    place a deployment puts reference data.
     """
-    for directory in (caller_outputs_dir(), caller_user_data_dir(), EXEC_DIR):
+    for directory in (
+        caller_outputs_dir(),
+        caller_user_data_dir(),
+        EXEC_DIR,
+        os.path.join(EXEC_DIR, POPULATION_DIRECTORY_NAME),
+    ):
         for name in POPULATION_RASTER_NAMES:
             candidate = os.path.join(directory, name)
             if os.path.exists(candidate):

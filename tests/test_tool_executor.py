@@ -347,6 +347,24 @@ def test_the_forwarded_call_names_the_verified_directory(monkeypatch, remote):
     assert "outputs_directory" not in body["args"]
 
 
+def test_asset_readings_runs_here_with_its_scoped_token(monkeypatch, remote):
+    monkeypatch.setenv(SECRET_ENV, PLATFORM_SECRET)
+
+    answer = execute_tool(
+        "asset_readings",
+        tool_that_reports_its_caller,
+        {},
+        platform_token("alice", role="viewer"),
+        CALLER_CONNECTED,
+    )
+
+    assert remote == []
+    bearer = answer.removeprefix("ran as ")
+    claims = jwt.decode(bearer, PLATFORM_SECRET, algorithms=["HS256"])
+    assert claims["sub"] == "alice"
+    assert claims[TOOL_SCOPE_CLAIM] == [AGORA_READ_SCOPE]
+
+
 # ── which live map the call is bound to ──────────────────────────────────
 
 
@@ -355,7 +373,7 @@ def test_the_forwarded_call_names_the_bound_map(monkeypatch, remote):
 
     with bound_document_scope(DOCUMENT_ID):
         execute_tool(
-            "asset_readings",
+            "probe",
             tool_that_reports_the_bound_map,
             {},
             platform_token("alice", role="viewer"),
@@ -406,7 +424,6 @@ def test_a_call_naming_no_map_binds_none(monkeypatch):
         ("list_tilesets", [TILETOPIA_READ_SCOPE]),
         ("query_elements", [TILETOPIA_READ_SCOPE]),
         ("run_workflow", [GEODUKT_RUN_SCOPE]),
-        ("asset_readings", [AGORA_READ_SCOPE]),
         ("probe", []),
     ],
 )

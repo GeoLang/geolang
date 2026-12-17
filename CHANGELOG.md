@@ -12,8 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   result of the tool that writes it. A site or layer name with a `__VIEWER_CMD__`
   line in it ran that command in the user's viewer, `sql_query` included, when any
   tool printed the name.
+- 2026-12-17: `run_qgis_algorithm` takes an extent only as `xmin,xmax,ymin,ymax`, a
+  point only as `x,y` and a CRS only as an authority code. QGIS opens any other
+  value as a layer, so one that named another caller's file or a URL was opened. A
+  PROJ pipeline is refused too, because it can name grid files.
 
 ### Fixed
+- 2026-12-17: uploads. Metres with no CRS were stored as EPSG:4326 and are refused
+  now. A GeoJSON in a projected CRS answered 500. The second of two zips with the
+  same shapefile name inside was listed but never read, and a zip of several layers
+  was read as its first one. Each zip is now one layer, stored as `<zip name>.gpkg`.
+  A CSV of addresses is kept for `batch_geocode` instead of refused.
+- 2026-12-17: `export_to_gpkg` onto an existing name left the old features in front
+  of the new ones, so the map and every tool still read the old ones.
+- 2026-12-17: while one user's layer was read or uploaded, every chat stream and
+  `/health` waited. `/geojson` answers 413 for a file over 100 megabytes.
+- 2026-12-17: a population count failed where the area is outside the GHS-POP
+  raster, and was too low where it is partly outside. WorldPop answers there now. A
+  deployment can put one raster in `population/` for every caller.
+- 2026-12-17: `asset_readings` answered that agora is unreachable on AWS, where the
+  executor cannot open a connection to it. It runs in the API process.
 - 2026-12-17: a run that made a table or an image and then a map sent only the first
   of them, so a heatmap or table took the map's place. Every image and table is sent
   now, and the layers of all the run's maps are sent as one map. `emit_ui_spec`
@@ -52,6 +70,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `query_bbox`, and refuses more than that.
   - `aggregate_by_region` gave every region the total of all regions with the same
     name, and changed an unknown `agg_func` to a sum.
+  - `calculate_isochrones` drew a walking area for `drive`, and `compute_route` gave
+    a driving route for `walk`. A mode other than `driving`, `walking` or `cycling`
+    is now refused.
+  - `calculate_isochrones` listed every time asked for when itinera had answered
+    only some of them. A time with no area is now an error. The area around the
+    streets itinera reached is widened by 80 to 100 m, so a short walk is no longer
+    0 km2 in `trade_area`.
+  - `trade_area` put a census column named `population` over the raster population.
+    Census figures are now in `census_<column>_<sum or mean>`. A census area with no
+    value pulled the mean towards 0. It is now left out, and the reply says so.
+  - `download_population_grid` counted a rectangle and called it a radius.
+  - `spatial_join` counted rows, so `how='left'` said every feature was inside and
+    a point in three nested isochrones counted as three features.
+  - `terrain_profile` drew missing elevation as 0 m, and its gain and loss were only
+    the difference between the two ends.
+  - `compare_layers` answered no overlap for lots under about 5,000 m2.
+  - `generate_heatmap` used the given bandwidth in one direction only, and ignored a
+    `value_column` the layer does not have.
+  - `score_sites` counted a stop or a cafe with two matching tags twice.
+- 2026-12-17: `download_natural_earth_dataset` answered 404 for rivers, lakes,
+  coastlines and oceans.
+- 2026-12-17: `geopandas_api` no longer has `sjoin`, which failed on every call, and
+  `proximity_analysis`, which measured in a US west coast projection everywhere.
+  `spatial_join`, `find_nearest` and `buffer_clip_dissolve` do that work.
 - 2026-11-05: `viewer_control` accepts a `/tiles/` path on the viewer's origin,
   in `url` or `args.url`, so a line from `list_tilesets` runs. A path with a
   backslash, a percent escape, a query, an empty segment or a `.` or `..` segment

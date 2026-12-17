@@ -91,6 +91,12 @@ CRITERIA = (
     "competition",
 )
 
+AMENITY_TAGS = {"amenity": ["cafe", "restaurant", "bar"], "shop": True}
+TRANSPORT_TAGS = {
+    "highway": "bus_stop",
+    "public_transport": True,
+    "railway": ["station", "halt"],
+}
 GREEN_SPACE_TAGS = {
     "landuse": ["grass", "forest", "meadow"],
     "leisure": ["park", "garden", "nature_reserve"],
@@ -215,17 +221,9 @@ def score_sites(
         if needs_osm:
             tag_groups = []
             if "amenities" in criteria_list:
-                tag_groups.append(
-                    {"amenity": ["cafe", "restaurant", "bar"], "shop": True}
-                )
+                tag_groups.append(AMENITY_TAGS)
             if "transport" in criteria_list:
-                tag_groups.append(
-                    {
-                        "highway": "bus_stop",
-                        "public_transport": True,
-                        "railway": ["station", "halt"],
-                    }
-                )
+                tag_groups.append(TRANSPORT_TAGS)
             if "green_space" in criteria_list:
                 tag_groups.append(GREEN_SPACE_TAGS)
             if competition_tags:
@@ -247,29 +245,10 @@ def score_sites(
                 )
 
             elif criterion == "amenities" and osm_features is not None:
-                amenity_col = osm_features.get("amenity")
-                shop_col = osm_features.get("shop")
-                score = 0
-                if amenity_col is not None:
-                    score += int(
-                        amenity_col.isin(["cafe", "restaurant", "bar"]).sum()
-                    )
-                if shop_col is not None:
-                    score += int(shop_col.notna().sum())
+                score = len(features_matching_tags(osm_features, AMENITY_TAGS))
 
             elif criterion == "transport" and osm_features is not None:
-                score = 0
-                for col_name, match_vals in [
-                    ("highway", ["bus_stop"]),
-                    ("public_transport", None),
-                    ("railway", ["station", "halt"]),
-                ]:
-                    col = osm_features.get(col_name)
-                    if col is not None:
-                        if match_vals:
-                            score += int(col.isin(match_vals).sum())
-                        else:
-                            score += int(col.notna().sum())
+                score = len(features_matching_tags(osm_features, TRANSPORT_TAGS))
 
             elif criterion == "flood_risk":
                 score = site_elevations[site_index]

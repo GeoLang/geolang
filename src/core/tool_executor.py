@@ -72,6 +72,9 @@ TOOL_SCOPES = {
     "asset_readings": (AGORA_READ_SCOPE,),
 }
 
+# agora's security group on AWS admits the API process and not the executor
+API_PROCESS_TOOLS = frozenset({"asset_readings"})
+
 
 def executor_url() -> str | None:
     """Where the isolated executor answers, or None when tools run here."""
@@ -155,7 +158,7 @@ def execute_tool(
     token = tool_execution_token(name, token)
     url = executor_url()
     with tool_runs.run(token):
-        if url is None:
+        if url is None or name in API_PROCESS_TOOLS:
             with user_token_scope(token):
                 return str(func(**args))
         return _execute_remotely(url, name, args, token, caller_disconnected)

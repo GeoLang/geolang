@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.geodesic import geodesic_area_km2
 from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_output_path
 
@@ -29,6 +30,12 @@ class CompareLayersArgs(BaseModel):
         None,
         description="Output name prefix, no extension.",
     )
+
+
+def _area_text(area_km2: float) -> str:
+    if area_km2 < 1:
+        return f"{area_km2 * 1e6:,.0f} m²"
+    return f"{area_km2:,.2f} km²"
 
 
 def compare_layers(
@@ -79,33 +86,12 @@ def compare_layers(
     only_b = poly_b.difference(poly_a)
     union = poly_a.union(poly_b)
 
-    # Project to metric CRS for area calculation
-    centroid = union.centroid
-    utm_zone = int((centroid.x + 180) / 6) + 1
-    utm_epsg = 32600 + utm_zone if centroid.y >= 0 else 32700 + utm_zone
-    metric_crs = f"EPSG:{utm_epsg}"
-
-    def _area_km2(geom):
-        return (
-            0.0
-            if geom.is_empty
-            else round(
-                float(
-                    gpd.GeoDataFrame(geometry=[geom], crs="EPSG:4326")
-                    .to_crs(metric_crs)
-                    .geometry.area.sum()
-                )
-                / 1e6,
-                2,
-            )
-        )
-
-    area_a = _area_km2(poly_a)
-    area_b = _area_km2(poly_b)
-    area_inter = _area_km2(intersection)
-    area_only_a = _area_km2(only_a)
-    area_only_b = _area_km2(only_b)
-    area_union = _area_km2(union)
+    area_a = geodesic_area_km2(poly_a)
+    area_b = geodesic_area_km2(poly_b)
+    area_inter = geodesic_area_km2(intersection)
+    area_only_a = geodesic_area_km2(only_a)
+    area_only_b = geodesic_area_km2(only_b)
+    area_union = geodesic_area_km2(union)
 
     overlap_pct = round(area_inter / area_union * 100, 1) if area_union > 0 else 0.0
     jaccard = round(area_inter / area_union, 3) if area_union > 0 else 0.0
@@ -125,7 +111,7 @@ def compare_layers(
             [
                 {
                     "label": f"Intersection ({layer_a_label} ∩ {layer_b_label})",
-                    "area_km2": _area_km2(intersection),
+                    "area_km2": round(area_inter, 6),
                     "geometry": intersection,
                 }
             ],
@@ -143,7 +129,7 @@ def compare_layers(
             [
                 {
                     "label": f"Only in {layer_a_label}",
-                    "area_km2": _area_km2(only_a),
+                    "area_km2": round(area_only_a, 6),
                     "geometry": only_a,
                 }
             ],
@@ -161,7 +147,7 @@ def compare_layers(
             [
                 {
                     "label": f"Only in {layer_b_label}",
-                    "area_km2": _area_km2(only_b),
+                    "area_km2": round(area_only_b, 6),
                     "geometry": only_b,
                 }
             ],
@@ -177,12 +163,12 @@ def compare_layers(
     parts = [
         f"Spatial comparison: '{layer_a_label}' vs '{layer_b_label}'",
         "",
-        f"{layer_a_label} area:   {area_a} km²",
-        f"{layer_b_label} area:   {area_b} km²",
-        f"Intersection:         {area_inter} km² ({overlap_pct}% of union)",
-        f"Only in {layer_a_label}: {area_only_a} km²",
-        f"Only in {layer_b_label}: {area_only_b} km²",
-        f"Union (total):        {area_union} km²",
+        f"{layer_a_label} area:   {_area_text(area_a)}",
+        f"{layer_b_label} area:   {_area_text(area_b)}",
+        f"Intersection:         {_area_text(area_inter)} ({overlap_pct}% of union)",
+        f"Only in {layer_a_label}: {_area_text(area_only_a)}",
+        f"Only in {layer_b_label}: {_area_text(area_only_b)}",
+        f"Union (total):        {_area_text(area_union)}",
         f"Jaccard similarity:   {jaccard} (0=no overlap, 1=identical)",
         "",
     ]

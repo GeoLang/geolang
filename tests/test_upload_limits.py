@@ -1,12 +1,16 @@
 import asyncio
 import io
 import json
+import sys
 import zipfile
 
+import geopandas as gpd
 import pytest
 from fastapi.testclient import TestClient
+from shapely.geometry import Point
 from starlette.datastructures import UploadFile
 
+from src.agents.tools.batch_geocode import batch_geocode
 from src.api import server
 from src.api.upload_limits import (
     BYTES_PER_MEGABYTE,
@@ -28,6 +32,8 @@ from src.api.upload_limits import (
 )
 from src.core import utils
 from src.core.auth import SECRET_ENV
+from src.core.user_token import user_token_scope
+from tests.geokode_fakes import fake_platform, geokode_hit
 from tests.test_route_auth import SECRET, mint
 
 client = TestClient(server.app)
@@ -103,6 +109,8 @@ ARCHIVES_OVER_THE_DEFAULT_ZIP_CAPS = [archive_with_too_many_entries, archive_too
 @pytest.fixture(autouse=True)
 def caller_directories(monkeypatch, tmp_path):
     monkeypatch.setenv(SECRET_ENV, SECRET)
+    monkeypatch.setattr(utils, "EXEC_DIR", str(tmp_path))
+    monkeypatch.setattr(utils, "OUTPUTS_ROOT", str(tmp_path / "outputs"))
     monkeypatch.setattr(utils, "USER_DATA_ROOT", tmp_path / "user_data")
     monkeypatch.setattr(server, "EXEC_DIR", str(tmp_path))
 
@@ -175,8 +183,6 @@ def test_a_normal_upload_still_works(caller_directories, limits, budget):
 
 
 def test_a_zipped_upload_within_the_limits_still_unzips(caller_directories, limits):
-    import geopandas as gpd
-
     limits(max_zip_entries=ZIP_ENTRY_LIMIT, max_unzipped_bytes=UNZIPPED_LIMIT_BYTES)
     package = caller_directories / "parcels.gpkg"
     gpd.read_file(io.BytesIO(geojson())).to_file(package, driver="GPKG")
@@ -188,7 +194,7 @@ def test_a_zipped_upload_within_the_limits_still_unzips(caller_directories, limi
     assert response.status_code == 200
     assert response.json()["name"] == "parcels"
     assert [path.split("/", 2)[-1] for path in written_files(caller_directories)] == [
-        "bundle/layer/parcels.gpkg"
+        "bundle.gpkg"
     ]
 
 
@@ -304,8 +310,6 @@ def test_a_filename_with_no_name_before_its_extension_is_refused(
 
 
 def geopackage(directory):
-    import geopandas as gpd
-
     package = directory / "parcels.gpkg"
     gpd.read_file(io.BytesIO(geojson())).to_file(package, driver="GPKG")
     content = package.read_bytes()
@@ -473,6 +477,179 @@ def test_a_drawing_over_the_callers_daily_bytes_is_not_written(caller_directorie
     assert refused.status_code == 429
     assert refused.json()["detail"] == CALLER_BYTES_SPENT_REPLY
     assert written_files(caller_directories) == []
+
+
+UTM_ZONE_17_NORTH = "EPSG:32617"
+# 500 km east is the zone's central meridian, 81 degrees west, and 0 north is the equator
+UTM_POINT = Point(500_000, 0)
+
+
+def points(point=Point(1.0, 2.0), crs="EPSG:4326", **columns):
+    count = len(next(iter(columns.values()), [None]))
+    return gpd.GeoDataFrame(columns, geometry=[point] * count, crs=crs)
+
+
+def zipped_shapefile(layer, name, directory):
+    directory.mkdir()
+    layer.to_file(directory / f"{name}.shp")
+    return zipped([(part.name, part.read_bytes()) for part in directory.iterdir()])
+
+
+def get(subject, path):
+    return client.get(path, headers={"Authorization": f"Bearer {mint(sub=subject)}"})
+
+
+def test_a_projected_geojson_is_stored_in_longitude_and_latitude(tmp_path_factory):
+    source = tmp_path_factory.mktemp("source") / "sites.geojson"
+    points(UTM_POINT, UTM_ZONE_17_NORTH, name=["depot"]).to_file(source, driver="GeoJSON")
+
+    response = upload("alice", "sites.geojson", source.read_bytes())
+
+    assert response.status_code == 200, response.text
+    assert response.json()["bbox"] == pytest.approx([-81, 0, -81, 0], abs=1e-6)
+    [served] = get("alice", f"/geojson/{response.json()['filename']}").json()["features"]
+    assert served["geometry"]["coordinates"] == pytest.approx([-81, 0], abs=1e-6)
+
+
+def test_a_projected_geopackage_is_read_back_in_longitude_and_latitude(tmp_path_factory):
+    source = tmp_path_factory.mktemp("source") / "sites.gpkg"
+    points(UTM_POINT, UTM_ZONE_17_NORTH, name=["depot"]).to_file(source, driver="GPKG")
+
+    assert upload("alice", "sites.gpkg", source.read_bytes()).status_code == 200
+
+    [served] = get("alice", "/geojson/sites.gpkg").json()["features"]
+    assert served["geometry"]["coordinates"] == pytest.approx([-81, 0], abs=1e-6)
+
+
+def test_metres_with_no_crs_are_refused(caller_directories, tmp_path_factory):
+    shapefile = zipped_shapefile(
+        points(UTM_POINT, crs=None, name=["depot"]),
+        "sites",
+        tmp_path_factory.mktemp("source") / "sites",
+    )
+    for filename, content in [
+        ("sites.zip", shapefile),
+        ("sites.csv", b"name,x,y\ndepot,500000,0\n"),
+        ("sites.geojson", geojson().replace(b"[1.0,2.0]", b"[500000,0]")),
+    ]:
+        response = upload("alice", filename, content)
+
+        assert response.status_code == 400, filename
+        assert "not longitude and latitude" in response.json()["detail"]
+    assert written_files(caller_directories) == []
+    assert get("alice", "/datasets").json() == []
+
+
+def test_degrees_with_no_crs_are_stored_with_one(caller_directories, tmp_path_factory):
+    layer = points(crs=None, fid=[7, 7])
+    content = zipped_shapefile(layer, "sites", tmp_path_factory.mktemp("source") / "sites")
+
+    assert upload("alice", "sites.zip", content).status_code == 200
+
+    [stored] = caller_directories.rglob("sites.gpkg")
+    read_back = gpd.read_file(stored)
+    assert read_back.crs.to_epsg() == 4326
+    assert read_back["fid"].tolist() == [7, 7]
+
+
+def test_two_zips_holding_the_same_filename_are_two_datasets(tmp_path_factory):
+    source = tmp_path_factory.mktemp("source")
+    for year in (2023, 2024):
+        content = zipped_shapefile(points(year=[year]), "parcels", source / str(year))
+        assert upload("alice", f"{year}.zip", content).status_code == 200
+
+    datasets = get("alice", "/datasets").json()
+
+    years_read = [
+        get("alice", f"/geojson/{dataset['filename']}").json()["features"][0]["properties"]["year"]
+        for dataset in datasets
+    ]
+    assert years_read == [2023, 2024]
+
+
+def test_a_zip_of_several_layers_is_refused_by_name(caller_directories):
+    response = upload(
+        "alice", "bundle.zip", zipped([("roads.shp", b"x"), ("rail/stations.shp", b"x")])
+    )
+
+    assert response.status_code == 400
+    assert "roads.shp, rail/stations.shp" in response.json()["detail"]
+    assert written_files(caller_directories) == []
+
+
+def test_the_macos_copy_of_a_layer_is_not_a_second_layer(caller_directories):
+    archive = zipped(
+        [
+            ("__MACOSX/._parcels.gpkg", b"x"),
+            ("parcels.gpkg", geopackage(caller_directories)),
+        ]
+    )
+
+    response = upload("alice", "bundle.zip", archive)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["row_count"] == 1
+
+
+def test_an_address_csv_is_kept_for_batch_geocode(monkeypatch, geokode_env):
+    monkeypatch.setitem(
+        sys.modules, "requests", fake_platform(lambda query: [geokode_hit(52.6, -1.1)])
+    )
+
+    response = upload("alice", "stores.csv", b"store,address\nA,1 High Street\nB,2 Low Road\n")
+
+    assert response.status_code == 200, response.text
+    dataset = response.json()
+    assert dataset["geometry_type"] == "Table without coordinates"
+    assert dataset["crs"] is None
+    assert dataset["row_count"] == 2
+    assert get("alice", "/datasets").json() == [dataset]
+    with user_token_scope(mint(sub="alice")):
+        result = batch_geocode(input_csv_path=dataset["filename"])
+    assert "Geocoded 2 of 2 addresses" in result
+
+
+def on_the_event_loop():
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def test_layers_are_read_and_written_off_the_event_loop(monkeypatch):
+    read_layer_file = server.read_layer_file
+    to_file = gpd.GeoDataFrame.to_file
+    calls = []
+
+    def watched_read(path):
+        calls.append(("read", on_the_event_loop()))
+        return read_layer_file(path)
+
+    def watched_write(layer, *arguments, **options):
+        calls.append(("write", on_the_event_loop()))
+        return to_file(layer, *arguments, **options)
+
+    monkeypatch.setattr(server, "read_layer_file", watched_read)
+    monkeypatch.setattr(gpd.GeoDataFrame, "to_file", watched_write)
+
+    assert upload("alice", "parcels.geojson", geojson()).status_code == 200
+    assert get("alice", "/geojson/parcels.geojson").status_code == 200
+    assert get("alice", "/stats/parcels.geojson").status_code == 200
+    assert draw("alice", "plot").status_code == 200
+
+    assert calls == [("read", False)] * 3 + [("write", False)]
+
+
+def test_a_layer_too_large_to_convert_gets_413(monkeypatch):
+    content = geojson()
+    assert upload("alice", "parcels.geojson", content).status_code == 200
+    monkeypatch.setattr(server, "MAXIMUM_GEOJSON_SOURCE_BYTES", len(content) - 1)
+
+    response = get("alice", "/geojson/parcels.geojson")
+
+    assert response.status_code == 413
+    assert "parcels.geojson is too large" in response.json()["detail"]
 
 
 def set_limit_environment(monkeypatch, value):

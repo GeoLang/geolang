@@ -11,6 +11,7 @@ copies at a tmp_path rather than only setting `TOOL_EXEC_DIR`.
 """
 
 import importlib
+import json
 import pathlib
 
 import geopandas as gpd
@@ -400,6 +401,77 @@ def test_a_parameter_naming_layers_inside_a_structure_is_refused(tree):
                 {"LAYERS": [{"layer": f"outputs/{ALICE}/secret.gpkg"}]},
                 {"LAYERS": "dxflayers"},
             )
+
+
+CREATE_GRID_TYPES = {
+    "EXTENT": "extent",
+    "CRS": "crs",
+    "CENTER": "point",
+    "OUTPUT": "sink",
+}
+
+
+@pytest.mark.parametrize("key", ["EXTENT", "CRS", "CENTER"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{secret}",
+        "{secret}|layername=secret",
+        "GPKG:{secret}",
+        "../{alice}/secret.gpkg",
+        "secret.gpkg",
+        "/vsicurl/http://169.254.169.254/latest.gpkg",
+        "http://169.254.169.254/latest",
+        "-80,-79,43,{secret}",
+        "-80,-79,43,44 [{secret}]",
+        "-80,-79,43,44 [PROJ:+proj=longlat +nadgrids={secret}]",
+        "-79,43 [PROJ:+proj=longlat +nadgrids={secret}]",
+        "+proj=longlat +nadgrids={secret}",
+        "EPSG:4326\n{secret}",
+        ["{secret}"],
+        {"source": "{secret}"},
+        4326,
+    ],
+)
+def test_an_extent_crs_or_point_naming_a_file_or_url_is_refused(tree, key, value):
+    secret = str(layer(outputs_of(ALICE) / "secret.gpkg", "alice's"))
+    attempt = json.loads(
+        json.dumps(value).replace("{secret}", secret).replace("{alice}", ALICE)
+    )
+
+    with caller_directory_scope(BOB):
+        with pytest.raises(utils.PathRefused, match=f"parameters.{key} must be"):
+            confined_parameters({key: attempt}, CREATE_GRID_TYPES)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("EXTENT", "-80,-79,43,44"),
+        ("EXTENT", "-80.5, -79.25, 43., 4.4e1 [EPSG:4326]"),
+        ("EXTENT", "500000,501000,4830000,4831000 [epsg:32617]"),
+        ("EXTENT", ""),
+        ("CRS", "EPSG:3857"),
+        ("CRS", "ESRI:102001"),
+        ("CRS", "OGC:CRS84"),
+        ("CRS", None),
+        ("CENTER", "-79.4,43.7"),
+        ("CENTER", "-79.4, .7 [EPSG:4326]"),
+    ],
+)
+def test_an_extent_crs_or_point_written_as_one_is_kept(tree, key, value):
+    with caller_directory_scope(BOB):
+        assert confined_parameters({key: value}, CREATE_GRID_TYPES) == {key: value}
+
+
+def test_a_coordinate_operation_naming_a_grid_file_is_refused(tree):
+    types = {"OPERATION": "coordinateoperation"}
+    pipeline = f"+proj=hgridshift +grids={outputs_of(ALICE)}/secret.tif"
+
+    with caller_directory_scope(BOB):
+        with pytest.raises(utils.PathRefused, match="parameters.OPERATION"):
+            confined_parameters({"OPERATION": pipeline}, types)
+        assert confined_parameters({"OPERATION": ""}, types) == {"OPERATION": ""}
 
 
 def test_every_layer_in_a_multilayer_list_is_confined(tree):

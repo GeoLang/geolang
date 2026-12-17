@@ -4,6 +4,7 @@ from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import tool_output_path
 
 from ._isochrones import isochrone_polygons
+from ._travel_modes import TravelMode
 
 
 class CalculateIsochronesArgs(BaseModel):
@@ -11,10 +12,7 @@ class CalculateIsochronesArgs(BaseModel):
         ...,
         description="Place or address to start from, e.g. 'Canary Wharf, London'.",
     )
-    travel_mode: str = Field(
-        "walking",
-        description="'walking', 'cycling', or 'driving'.",
-    )
+    travel_mode: TravelMode = "walking"
     time_minutes: str = Field(
         "5,10,15",
         description="Comma-separated time thresholds in minutes, e.g. '5,10,15'.",
@@ -81,10 +79,14 @@ def calculate_isochrones(
     features = isochrone_polygons(lat, lon, travel_mode, times, road_detail)
     if isinstance(features, str):
         return features
-    if not features:
-        if driving:
-            return f"Could not compute driving isochrones for {place_name} via Valhalla API."
-        return f"Could not compute isochrones for {place_name}."
+    drawn_times = {feature["minutes"] for feature in features}
+    missing_times = [str(t) for t in times if t not in drawn_times]
+    if missing_times:
+        raise ValueError(
+            f"no {travel_mode} area came back for {', '.join(missing_times)} minutes "
+            f"around {place_name}, so nothing was saved. Too few roads are reached in "
+            "that time, ask for longer ones."
+        )
 
     for feature in features:
         feature["place"] = place_name

@@ -8,7 +8,7 @@ Base URL in development: `http://localhost:8080`. In the platform stack nginx se
 
 - Errors use FastAPI's `{"detail": "..."}` shape. `503` means sibyl is unreachable, `404` a missing resource, `500` an unhandled exception.
 - Tool output files are written to `TOOL_EXEC_DIR/outputs/<caller>/`, one directory per token subject, and served from `/outputs/{filename}` to that caller only. A file is named by its basename. The directory comes from the bearer, never from the path asked for.
-- `/geojson/{file}` and `/stats/{file}` look in the caller's own outputs directory, their own `user_data/<caller>/` and its subdirectories, and every `natural_earth*` set on disk. The natural earth sets are shared, the other two are not. Nothing else in the tree is served: a file directly in `TOOL_EXEC_DIR`, `outputs/` or `user_data/` is `404`.
+- `/geojson/{file}` and `/stats/{file}` look in the caller's own outputs directory, their own `user_data/<caller>/`, and every `natural_earth*` set on disk. The natural earth sets are shared, the other two are not. Nothing else in the tree is served: a file directly in `TOOL_EXEC_DIR`, `outputs/` or `user_data/` is `404`.
 
 ## Chat
 
@@ -66,9 +66,9 @@ User-uploaded files for the tools to read. Uploads go into one directory per cal
 | `GET` | `/datasets` | The caller's catalogued datasets, from `user_data/<caller>/catalogue.json`. |
 | `POST` | `/upload` | Multipart upload into the caller's own directory, appended to their catalogue. |
 | `GET` | `/stats/{filename:path}` | Feature count, geometry type, polygon area, a category breakdown and numeric ranges for a vector layer. |
-| `GET` | `/geojson/{filename:path}` | A vector layer as GeoJSON in EPSG:4326. |
+| `GET` | `/geojson/{filename:path}` | A vector layer as GeoJSON in EPSG:4326. A file over 100 megabytes gets 413. |
 
-`/upload` takes a `file` field and an optional `thread_id`. The filename must end in `.geojson`, `.json`, `.gpkg`, `.zip` or `.csv`, in any letter case. Any other suffix, `.shz` included, gets 415 and nothing is written or charged. A file is read with the one GDAL driver its suffix names, so content in any other format is refused, and GDAL's `VRT`, `OGR_VRT` and `GDALG` drivers are skipped. A `.zip` is unpacked and its first `.shp` or `.gpkg` used. A `.csv` needs lat and lon columns and is converted to GPKG. Every upload is reprojected to EPSG:4326. With a `thread_id`, a note naming the dataset and its columns is appended to that sibyl session.
+`/upload` takes a `file` field and an optional `thread_id`. The filename must end in `.geojson`, `.json`, `.gpkg`, `.zip` or `.csv`, in any letter case. Any other suffix, `.shz` included, gets 415 and nothing is written or charged. A file is read with the one GDAL driver its suffix names, so content in any other format is refused, and GDAL's `VRT`, `OGR_VRT` and `GDALG` drivers are skipped. A `.zip` must hold exactly one `.shp` or `.gpkg`, and the layer is stored as `<zip name>.gpkg`. A `.csv` with lat and lon columns is converted to GPKG, and any other `.csv` is kept as a table, which `batch_geocode` reads as `input_csv_path`. A layer in another CRS is stored as `<name>.gpkg` in EPSG:4326. A layer whose coordinates are not longitude and latitude, and that names no CRS to convert them from, gets 400. With a `thread_id`, a note naming the dataset and its columns is appended to that sibyl session.
 
 ## Outputs and downloads
 
@@ -249,7 +249,7 @@ Every step of a `__PLAN__` payload carries `runs_caller_code`. It is true when t
 
 **Export and discovery**: `export_to_gpkg`, `list_user_datasets`, `list_outputs`, `list_qgis_algorithms`, `check_qgis_status`, `run_qgis_algorithm`.
 
-**Escape hatches**: `geopandas_api` (`read_file`, `sjoin`, `proximity_analysis`, or `filter` with column comparisons), `pyqgis_api` (loads a vector or raster layer, or runs a `native:` or `qgis:` algorithm with only `uri` and `layer_name` as parameters), `viewer_control` (whose only `action` is `run`, naming one entry of the viewer's action catalogue), `emit_ui_spec` (map, table and image hints for the viewer).
+**Escape hatches**: `geopandas_api` (`read_file`, or `filter` with column comparisons), `pyqgis_api` (loads a vector or raster layer, or runs a `native:` or `qgis:` algorithm with only `uri` and `layer_name` as parameters), `viewer_control` (whose only `action` is `run`, naming one entry of the viewer's action catalogue), `emit_ui_spec` (map, table and image hints for the viewer).
 
 Adding a tool takes one module in `src/agents/tools/` exporting `TOOL_FUNCTION` and `TOOL_SCHEMA`, with no restart, plus sample arguments in `tool_sweep/arguments.py`, since the sweep fails on a manifest tool without them. See [architecture.md](architecture.md#tool-manifest-and-execution).
 

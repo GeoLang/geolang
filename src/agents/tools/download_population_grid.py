@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.geodesic import circle_around
 from src.core.layer_files import read_layer_file
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import (
@@ -53,18 +54,13 @@ def download_population_grid(
     outputs_dir = caller_outputs_dir()
 
     import geopandas as gpd
-    from shapely.geometry import box
 
     location = geocode_point(place_name)
     if location is None:
         return place_not_found(place_name)
     lat, lon = location
 
-    # Convert radius to degrees (approximate)
-    deg = radius_km / 111.0
-    bbox = box(lon - deg, lat - deg, lon + deg, lat + deg)
-
-    # Resolve the clip polygon first: when given, it (not the radius bbox) is the
+    # Resolve the clip polygon first: when given, it (not the radius) is the
     # area the population count has to describe
     clip_gdf = None
     clip_missing = False
@@ -79,7 +75,11 @@ def download_population_grid(
 
     # union the clip features: overlapping rings (e.g. nested isochrones) must not
     # count their shared cells twice
-    query_poly = clip_gdf.union_all() if clip_gdf is not None else bbox
+    query_poly = (
+        clip_gdf.union_all()
+        if clip_gdf is not None
+        else circle_around(lon, lat, radius_km * 1000)
+    )
 
     # The local GHS-POP raster is the primary source for both paths, so the count
     # always covers exactly the area that gets rendered
@@ -103,7 +103,7 @@ def download_population_grid(
             ne = read_layer_file(ne_path)
             if ne.crs and ne.crs.to_epsg() != 4326:
                 ne = ne.to_crs("EPSG:4326")
-            # Clip to the queried area (clip polygon when given, else radius bbox)
+            # Clip to the queried area (clip polygon when given, else the radius)
             ne_clip = ne[ne.geometry.within(query_poly)]
             pop_col = next(
                 (
@@ -124,7 +124,7 @@ def download_population_grid(
         output_filename = f"{safe}_population"
 
     area_poly = query_poly
-    area_source = "clip_polygon" if clip_gdf is not None else "radius_bbox"
+    area_source = "clip_polygon" if clip_gdf is not None else "radius"
 
     area_series = gpd.GeoSeries([area_poly], crs="EPSG:4326")
     area_km2 = round(

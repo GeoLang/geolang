@@ -5,6 +5,7 @@ import sys
 from types import SimpleNamespace
 
 import geopandas as gpd
+import pandas as pd
 import pytest
 from shapely.geometry import Point, Polygon, box
 from shapely.geometry import mapping as shapely_mapping
@@ -257,9 +258,50 @@ def test_trade_area_weights_demographics_by_the_share_inside_the_band(
 
     row = _read_output("census_bands").iloc[0]
     # 1000 whole plus half of 400, not the 1400 an unweighted sum would give
-    assert row["population"] == pytest.approx(1200.0, rel=0.01)
+    assert row["census_population_sum"] == pytest.approx(1200.0, rel=0.01)
     # weighted by the area inside: (50000 * 1 + 30000 * 0.5) / 1.5
-    assert row["income"] == pytest.approx(43333.33, rel=0.01)
+    assert row["census_income_mean"] == pytest.approx(43333.33, rel=0.01)
+
+
+def test_trade_area_keeps_the_raster_population_beside_the_census_one(
+    monkeypatch, stub_services
+):
+    monkeypatch.setitem(
+        sys.modules, "requests", _fake_valhalla([], band=_square_band)
+    )
+    transform = _write_pop_raster(stub_services / "ghsl_pop.tif")
+    west_half = box(LON - 0.005, LAT - 0.005, LON, LAT + 0.005)
+    east_half = box(LON, LAT - 0.005, LON + 0.005, LAT + 0.005)
+    census = gpd.GeoDataFrame(
+        {
+            "population": [1000.0, float("nan")],
+            "income": [50000.0, float("nan")],
+            "rent": [float("nan"), float("nan")],
+        },
+        geometry=[west_half, east_half],
+        crs="EPSG:4326",
+    )
+
+    out = trade_area(
+        sites=f"{LAT}, {LON}",
+        travel_mode="driving",
+        minutes=BAND_MINUTES,
+        anchors="",
+        demographics_path=_write_layer(census, "census"),
+        demographics_columns="population:sum,income:mean,rent:sum",
+        output_filename="both",
+    )
+
+    row = _read_output("both").iloc[0]
+    assert row["population"] == pytest.approx(
+        _cells_inside(transform, row.geometry), rel=0.01
+    )
+    assert "GHS-POP" in row["population_source"]
+    assert row["census_population_sum"] == pytest.approx(1000)
+    # the area with no income does not pull the mean down
+    assert row["census_income_mean"] == pytest.approx(50000)
+    assert pd.isna(row["census_rent_sum"])
+    assert "no value for population, income, rent" in out, out
 
 
 def test_trade_area_refuses_both_sites_arguments_and_neither(monkeypatch, stub_services):

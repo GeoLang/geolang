@@ -10,7 +10,8 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
-from shapely.geometry import Point, box
+from pyproj import Geod
+from shapely.geometry import Point
 from shapely.geometry import mapping as shapely_mapping
 
 from src.agents.tools.assess_environmental_risk import (
@@ -308,7 +309,7 @@ def test_env_risk_is_deterministic_across_geocoder_ordering(monkeypatch, stub_se
     assert first == second
 
 
-def test_population_grid_renders_the_queried_bbox(monkeypatch, stub_services):
+def test_population_grid_renders_the_queried_circle(monkeypatch, stub_services):
     monkeypatch.setitem(sys.modules, "requests", _fake_worldpop())
 
     out = download_population_grid("Leicester", radius_km=10.0, output_filename="pop")
@@ -318,14 +319,17 @@ def test_population_grid_renders_the_queried_bbox(monkeypatch, stub_services):
     row = gdf.iloc[0]
     assert gdf.geometry.iloc[0].geom_type == "Polygon"
     assert row["population"] == PYRAMID_TOTAL
-    assert row["area_source"] == "radius_bbox"
-    assert row["area_km2"] > 0
+    assert row["area_source"] == "radius"
+    assert row["area_km2"] == pytest.approx(np.pi * 10.0**2, rel=0.01)
     assert row["lon"] == pytest.approx(LON, abs=1e-4)
     assert row["lat"] == pytest.approx(LAT, abs=1e-4)
 
-    # bbox spans the requested radius in both directions
+    # the circle reaches the requested radius in both directions
     minx, miny, maxx, maxy = gdf.total_bounds
-    assert maxy - miny == pytest.approx(2 * 10.0 / 111.0, rel=0.01)
+    ellipsoid = Geod(ellps="WGS84")
+    for edge in ((minx, LAT), (maxx, LAT), (LON, miny), (LON, maxy)):
+        metres = ellipsoid.inv(LON, LAT, *edge)[2]
+        assert metres == pytest.approx(10_000, rel=0.01)
 
 
 def test_population_grid_renders_the_clip_polygon(monkeypatch, stub_services):
@@ -367,20 +371,25 @@ def test_population_grid_zonal_sums_the_local_raster(monkeypatch, stub_services)
         output_filename="pop_clipped",
     )
 
-    deg = 10.0 / 111.0
-    expected_bbox = _cells_inside(
-        transform, box(LON - deg, LAT - deg, LON + deg, LAT + deg)
+    columns, rows = np.meshgrid(np.arange(200), np.arange(200))
+    longitudes, latitudes = transform * (columns + 0.5, rows + 0.5)
+    _, _, metres = Geod(ellps="WGS84").inv(
+        np.full(longitudes.shape, LON),
+        np.full(latitudes.shape, LAT),
+        longitudes,
+        latitudes,
     )
+    expected_radius = 10.0 * (metres <= 10_000).sum()
     expected_clip = _cells_inside(transform, clip.geometry.iloc[0])
-    assert 0 < expected_clip < expected_bbox
+    assert 0 < expected_clip < expected_radius
 
     row_u = _read_output("pop_unclipped").iloc[0]
     row_c = _read_output("pop_clipped").iloc[0]
-    assert row_u["population"] == pytest.approx(expected_bbox, rel=0.01)
+    assert row_u["population"] == pytest.approx(expected_radius, rel=0.01)
     assert row_c["population"] == pytest.approx(expected_clip, rel=0.01)
     assert "GHS-POP" in row_u["source"]
     assert "GHS-POP" in row_c["source"]
-    assert f"{int(round(expected_bbox)):,}" in unclipped
+    assert f"{row_u['population']:,}" in unclipped
     assert f"{int(round(expected_clip)):,}" in clipped
 
 

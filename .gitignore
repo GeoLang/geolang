@@ -8,6 +8,7 @@ outputs/
 user_data/
 live_data/
 natural_earth*/
+population/
 .shares.json
 ghsl_pop.tif
 evals/reports/

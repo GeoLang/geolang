@@ -62,7 +62,7 @@ def query_zonal_population(
     total, source = population_inside(gdf.union_all(), raster_path)
     if total is None:
         return (
-            "No local GHSL raster found and WorldPop API returned no data. "
+            "No GHS-POP raster covers this area and the WorldPop API returned no data. "
             "To get accurate population figures, download the GHS-POP raster "
             "(free) from https://ghsl.jrc.ec.europa.eu/ghs_pop2023.php "
             "(epoch 2020, 1km resolution) and save as ghsl_pop.tif in the "

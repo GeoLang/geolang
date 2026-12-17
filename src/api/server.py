@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import secrets
+import tempfile
 import uuid
 
 import asyncio
@@ -48,7 +49,7 @@ from ag_ui.encoder import EventEncoder
 
 import httpx
 
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import SHAPEFILE_SUFFIX, read_layer_file
 from src.agents.agent_manager import approval_route_only, load_external_tools
 from src.agents.workflows import get_progress_text, infer_ui_spec_from_text
 from src.api.live_document import (
@@ -186,6 +187,9 @@ def tool_manifest() -> list[dict]:
     return tools
 
 
+MAXIMUM_GEOJSON_SOURCE_BYTES = 100 * BYTES_PER_MEGABYTE
+
+
 def layer_geojson(filename: str) -> dict | None:
     """A named layer file as GeoJSON, or None when no such file is in the tree.
 
@@ -199,6 +203,12 @@ def layer_geojson(filename: str) -> dict | None:
     )
     if not path:
         return None
+    if os.path.getsize(path) > MAXIMUM_GEOJSON_SOURCE_BYTES:
+        raise HTTPException(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            f"{os.path.basename(path)} is too large to draw as GeoJSON, the limit is "
+            f"{MAXIMUM_GEOJSON_SOURCE_BYTES // BYTES_PER_MEGABYTE} megabytes",
+        )
     gdf = read_layer_file(path)
     if gdf.crs and gdf.crs.to_epsg() != 4326:
         gdf = gdf.to_crs("EPSG:4326")
@@ -865,14 +875,17 @@ async def download_file(
     )
 
 
+# sync so FastAPI runs it in the threadpool: GDAL blocks for seconds on a large layer
 @app.get("/geojson/{filename:path}", dependencies=[Depends(platform_auth)])
-async def get_geojson(
+def get_geojson(
     filename: str, authorization: Annotated[str | None, Header()] = None
 ):
     """Convert a vector file (GPKG, SHP, GeoJSON) to GeoJSON for Leaflet."""
     try:
         with user_token_scope(bearer_token(authorization)):
             content = layer_geojson(filename)
+    except HTTPException:
+        raise
     except Exception:
         # the reader quotes the absolute path and the byte it choked on, so the
         # reason is logged rather than returned
@@ -915,6 +928,130 @@ async def get_datasets(authorization: Annotated[str | None, Header()] = None):
 
 UNUSABLE_UPLOAD_STEMS = ("", ".", "..")
 UPLOAD_SUFFIXES = (".geojson", ".json", ".gpkg", ".zip", ".csv")
+ZIPPED_LAYER_SUFFIXES = (".shp", ".gpkg")
+LATITUDE_COLUMNS = ("lat", "latitude", "y")
+LONGITUDE_COLUMNS = ("lon", "lng", "longitude", "x")
+# longitudes past 180 are how a layer crosses the antimeridian in one piece
+MAXIMUM_LONGITUDE = 360
+MAXIMUM_LATITUDE = 90
+
+
+def unzipped_layer(archive_path: Path, directory: Path) -> Path:
+    with zipfile.ZipFile(archive_path) as archive:
+        entries = [entry for entry in archive.infolist() if not entry.is_dir()]
+        layer_names = [
+            entry.filename
+            for entry in entries
+            if Path(entry.filename).suffix.lower() in ZIPPED_LAYER_SUFFIXES
+            # macOS zips a ._ file beside every file
+            and not Path(entry.filename).name.startswith("._")
+        ]
+        if not layer_names:
+            raise HTTPException(400, "No supported file found in zip")
+        if len(layer_names) > 1:
+            raise HTTPException(
+                400,
+                f"The zip holds {len(layer_names)} layers: {', '.join(layer_names)}. "
+                "Upload each one in a zip of its own.",
+            )
+        extracted = {entry.filename: archive.extract(entry, directory) for entry in entries}
+    return Path(extracted[layer_names[0]])
+
+
+def in_longitude_latitude(layer, filename: str):
+    if layer.crs is None:
+        placed = layer.set_crs("EPSG:4326")
+    elif layer.crs.to_epsg() != 4326:
+        placed = layer.to_crs("EPSG:4326")
+    else:
+        placed = layer
+    west, south, east, north = (round(float(bound), 6) for bound in placed.total_bounds)
+    if not (
+        -MAXIMUM_LONGITUDE <= west <= east <= MAXIMUM_LONGITUDE
+        and -MAXIMUM_LATITUDE <= south <= north <= MAXIMUM_LATITUDE
+    ):
+        raise HTTPException(
+            400,
+            f"'{filename}' names no coordinate reference system that fits its "
+            f"coordinates. Its bounds are {west}, {south}, {east}, {north}, which are "
+            "not longitude and latitude. Save it with its CRS (a shapefile needs its "
+            ".prj file in the zip) or in EPSG:4326.",
+        )
+    return placed
+
+
+def store_dataset(uploaded_path: Path) -> dict:
+    import geopandas as gpd
+    import pandas as pd
+
+    user_data = uploaded_path.parent
+    suffix = uploaded_path.suffix.lower()
+    with tempfile.TemporaryDirectory(dir=user_data) as unzipped:
+        layer_path = uploaded_path
+        if suffix == ".zip":
+            layer_path = unzipped_layer(uploaded_path, Path(unzipped))
+        if suffix == ".csv":
+            table = pd.read_csv(uploaded_path)
+            latitude = next((c for c in table if c.lower() in LATITUDE_COLUMNS), None)
+            longitude = next((c for c in table if c.lower() in LONGITUDE_COLUMNS), None)
+            if latitude is None or longitude is None:
+                return {
+                    "name": uploaded_path.stem,
+                    "filename": uploaded_path.name,
+                    "relative_path": str(uploaded_path.relative_to(Path(EXEC_DIR))),
+                    "geometry_type": "Table without coordinates",
+                    "crs": None,
+                    "columns": list(table.columns),
+                    "bbox": None,
+                    "row_count": len(table),
+                    "uploaded_at": datetime.now().isoformat(),
+                }
+            layer = gpd.GeoDataFrame(
+                table, geometry=gpd.points_from_xy(table[longitude], table[latitude])
+            )
+        else:
+            layer = read_layer_file(layer_path)
+
+        kept_as_uploaded = (
+            suffix != ".csv"
+            and layer_path.suffix.lower() != SHAPEFILE_SUFFIX
+            and layer.crs is not None
+            and layer.crs.to_epsg() == 4326
+        )
+        layer = in_longitude_latitude(layer, uploaded_path.name)
+        if kept_as_uploaded:
+            stored_path = user_data / f"{uploaded_path.stem}{layer_path.suffix}"
+            layer_path.replace(stored_path)
+        else:
+            stored_path = user_data / f"{uploaded_path.stem}.gpkg"
+            # GDAL adds a second layer to an existing GPKG and readers open the first
+            stored_path.unlink(missing_ok=True)
+            # GDAL rejects repeated values in a column that has the name of the FID column
+            layer.to_file(stored_path, driver="GPKG", FID="feature_row")
+    if stored_path != uploaded_path:
+        uploaded_path.unlink()
+
+    geometry_types = layer.geometry.geom_type.dropna().value_counts()
+    return {
+        "name": layer_path.stem,
+        "filename": stored_path.name,
+        "relative_path": str(stored_path.relative_to(Path(EXEC_DIR))),
+        "geometry_type": geometry_types.index[0] if len(geometry_types) else "Unknown",
+        "crs": "EPSG:4326",
+        "columns": [c for c in layer.columns if c != "geometry"],
+        "bbox": list(map(float, layer.total_bounds)),
+        "row_count": len(layer),
+        "uploaded_at": datetime.now().isoformat(),
+    }
+
+
+def add_to_catalogue(dataset: dict) -> None:
+    others = [
+        entry
+        for entry in load_catalogue()
+        if entry["relative_path"] != dataset["relative_path"]
+    ]
+    save_catalogue([*others, dataset])
 
 
 @app.post("/upload", dependencies=[Depends(platform_auth)])
@@ -926,9 +1063,6 @@ async def upload_dataset(
     user_token = bearer_token(authorization)
     # every path here is the caller's own: the directory, the catalogue
     with user_token_scope(user_token):
-        import geopandas as gpd
-        import pandas as pd
-
         user_data = caller_user_data_dir()
         async with upload_form(request, upload_limits) as form:
             file = form.get("file")
@@ -954,14 +1088,12 @@ async def upload_dataset(
                     f"'{raw_path.name}' is not a file type /upload reads. "
                     f"Send one of {', '.join(UPLOAD_SUFFIXES)}",
                 )
-            stem = raw_path.stem
-            extract_dir = Path(user_data) / stem
 
             stored_bytes = checked_upload_bytes(file, upload_limits)
             if suffix == ".zip":
                 stored_bytes = max(
                     stored_bytes,
-                    checked_unzipped_bytes(file, extract_dir, upload_limits),
+                    checked_unzipped_bytes(file, raw_path.with_suffix(""), upload_limits),
                 )
             refusal = upload_budget.spend(token_subject(user_token), stored_bytes)
             if refusal is not None:
@@ -969,92 +1101,33 @@ async def upload_dataset(
 
             await save_upload(file, raw_path)
 
-        data_path = raw_path
-
-        # Unzip shapefile bundles or GPKG zips
-        if suffix == ".zip":
-            extract_dir.mkdir(exist_ok=True)
-            with zipfile.ZipFile(raw_path) as z:
-                z.extractall(extract_dir)
-            raw_path.unlink()
-            shp_files = list(extract_dir.rglob("*.shp"))
-            gpkg_files = list(extract_dir.rglob("*.gpkg"))
-            if shp_files:
-                data_path = shp_files[0]
-                stem = data_path.stem
-            elif gpkg_files:
-                data_path = gpkg_files[0]
-                stem = data_path.stem
-            else:
-                raise HTTPException(400, "No supported file found in zip")
-
-        # Convert CSV with lat/lon columns to GPKG
-        if suffix == ".csv":
-            df = pd.read_csv(data_path)
-            lat_col = next(
-                (c for c in df.columns if c.lower() in ("lat", "latitude", "y")), None
-            )
-            lon_col = next(
-                (c for c in df.columns if c.lower() in ("lon", "lng", "longitude", "x")),
-                None,
-            )
-            if not lat_col or not lon_col:
-                data_path.unlink()
-                raise HTTPException(
-                    400, f"CSV needs lat/lon columns. Found: {list(df.columns)}"
-                )
-            gdf = gpd.GeoDataFrame(
-                df, geometry=gpd.points_from_xy(df[lon_col], df[lat_col]), crs="EPSG:4326"
-            )
-            gpkg_path = Path(user_data) / f"{stem}.gpkg"
-            gdf.to_file(gpkg_path, driver="GPKG")
-            data_path.unlink()
-            data_path = gpkg_path
-
-        # Read metadata
         try:
-            gdf = read_layer_file(data_path)
-            if gdf.crs and gdf.crs.to_epsg() != 4326:
-                gdf = gdf.to_crs("EPSG:4326")
-                gdf.to_file(data_path, driver="GPKG")
-            geom_types = gdf.geometry.geom_type.dropna().value_counts()
-            cols = [c for c in gdf.columns if c != "geometry"]
-            metadata = {
-                "name": stem,
-                "filename": data_path.name,
-                "relative_path": str(data_path.relative_to(Path(EXEC_DIR))),
-                "geometry_type": geom_types.index[0] if len(geom_types) else "Unknown",
-                "crs": "EPSG:4326",
-                "columns": cols,
-                "bbox": list(map(float, gdf.total_bounds)),
-                "row_count": int(len(gdf)),
-                "uploaded_at": datetime.now().isoformat(),
-            }
+            # GDAL blocks for seconds on a large file
+            dataset = await asyncio.to_thread(store_dataset, raw_path)
         except Exception as e:
-            if data_path.exists():
-                data_path.unlink()
+            raw_path.unlink(missing_ok=True)
+            if isinstance(e, HTTPException):
+                raise
             raise HTTPException(500, f"Could not read file: {e}")
-
-        catalogue = load_catalogue()
-        catalogue = [d for d in catalogue if d["name"] != stem]
-        catalogue.append(metadata)
-        save_catalogue(catalogue)
+        add_to_catalogue(dataset)
 
         # Notify the agent about the new dataset
-        col_preview = ", ".join(cols[:10]) + ("..." if len(cols) > 10 else "")
+        columns = dataset["columns"]
+        col_preview = ", ".join(columns[:10]) + ("..." if len(columns) > 10 else "")
         await notify_agent(
-            f"[Dataset uploaded] '{stem}': {metadata['geometry_type']}, "
-            f"{metadata['row_count']} features, CRS: EPSG:4326, columns: {col_preview}. "
-            f"Filename for tools: {metadata['filename']}",
+            f"[Dataset uploaded] '{dataset['name']}': {dataset['geometry_type']}, "
+            f"{dataset['row_count']} rows, CRS: {dataset['crs']}, columns: {col_preview}. "
+            f"Filename for tools: {dataset['filename']}",
             thread_id,
             authorization,
         )
 
-        return metadata
+        return dataset
 
 
+# sync for the same reason as the geojson route
 @app.get("/stats/{filename:path}", dependencies=[Depends(platform_auth)])
-async def get_stats(
+def get_stats(
     filename: str, authorization: Annotated[str | None, Header()] = None
 ):
     """Return summary statistics for a vector layer."""
@@ -1190,6 +1263,19 @@ class DrawRequest(BaseModel):
 DRAW_MAX_BODY_BYTES = BYTES_PER_MEGABYTE
 
 
+def drawn_layer_and_geopackage(geojson: dict):
+    import geopandas as gpd
+
+    is_collection = geojson.get("type") == "FeatureCollection"
+    features = geojson.get("features", [geojson]) if is_collection else [geojson]
+    layer = gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
+    if layer.empty:
+        raise ValueError("No features in drawn GeoJSON")
+    geopackage = io.BytesIO()
+    layer.to_file(geopackage, driver="GPKG")
+    return layer, geopackage
+
+
 @app.post("/draw", dependencies=[Depends(platform_auth)])
 async def save_drawn_area(
     request: Request, authorization: Annotated[str | None, Header()] = None
@@ -1203,27 +1289,13 @@ async def save_drawn_area(
     user_token = bearer_token(authorization)
     # every path here is the caller's own: the directory, the catalogue
     with user_token_scope(user_token):
-        import geopandas as gpd
-        import re
-
         user_data = Path(caller_user_data_dir())
 
         safe_name = re.sub(r"[^\w]", "_", drawing.name.strip())[:30] or "drawn_area"
         gpkg_path = user_data / f"{safe_name}.gpkg"
 
         try:
-            gdf = gpd.GeoDataFrame.from_features(
-                (
-                    drawing.geojson.get("features", [drawing.geojson])
-                    if drawing.geojson.get("type") == "FeatureCollection"
-                    else [drawing.geojson]
-                ),
-                crs="EPSG:4326",
-            )
-            if gdf.empty:
-                raise ValueError("No features in drawn GeoJSON")
-            gpkg = io.BytesIO()
-            gdf.to_file(gpkg, driver="GPKG")
+            gdf, gpkg = await asyncio.to_thread(drawn_layer_and_geopackage, drawing.geojson)
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Could not save drawn area: {e}")
 
@@ -1246,10 +1318,7 @@ async def save_drawn_area(
             "uploaded_at": datetime.now().isoformat(),
         }
 
-        catalogue = load_catalogue()
-        catalogue = [d for d in catalogue if d["name"] != safe_name]
-        catalogue.append(metadata)
-        save_catalogue(catalogue)
+        add_to_catalogue(metadata)
 
         # Notify the agent about the drawn area
         bounds = gdf.total_bounds

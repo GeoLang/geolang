@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.geodesic import metric_crs_centred_on
 from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_output_path
 
@@ -36,6 +37,10 @@ class GenerateHeatmapArgs(BaseModel):
     )
 
 
+# matplotlib colour maps have 256 steps, so this error does not show
+DENSITY_RELATIVE_TOLERANCE = 1e-3
+
+
 def generate_heatmap(
     input_path: str,
     place_name: str,
@@ -55,7 +60,7 @@ def generate_heatmap(
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from scipy.stats import gaussian_kde
+    from sklearn.neighbors import KernelDensity
 
     input_full = tool_input_path("input_path", input_path)
 
@@ -72,32 +77,39 @@ def generate_heatmap(
         gdf = gdf.set_crs("EPSG:4326")
 
     # Project to metric CRS for KDE
-    gdf_proj = gdf.to_crs("EPSG:3857")
+    west, south, east, north = gdf.to_crs("EPSG:4326").total_bounds
+    gdf_proj = gdf.to_crs(
+        metric_crs_centred_on((west + east) / 2, (south + north) / 2)
+    )
 
     xs = gdf_proj.geometry.x.values
     ys = gdf_proj.geometry.y.values
 
     # Optional weights
     weights = None
-    if value_column and value_column in gdf.columns:
-        w = gdf[value_column].fillna(0).astype(float).values
-        if w.sum() > 0:
-            weights = w / w.sum()
+    if value_column:
+        if value_column not in gdf.columns:
+            carried = [c for c in gdf.columns if c != gdf.geometry.name]
+            raise ValueError(
+                f"no column {value_column} in {input_path}. "
+                f"It carries: {', '.join(carried) or 'no attribute columns'}"
+            )
+        weights = gdf[value_column].fillna(0).astype(float).values
+        if weights.sum() <= 0:
+            raise ValueError(f"{value_column} has no value over 0 to weight by")
 
-    # Auto bandwidth: Scott's rule scaled to ~1km minimum
     if bandwidth_km:
-        bw_m = bandwidth_km * 1000.0
-        # gaussian_kde bw_method = bandwidth / std_dev
-        bw_factor = bw_m / np.std(xs) if np.std(xs) > 0 else 0.1
+        bandwidth_metres = bandwidth_km * 1000
     else:
-        bw_factor = "scott"
+        # scott's rule in two dimensions
+        spread_metres = np.sqrt((xs.var() + ys.var()) / 2)
+        bandwidth_metres = spread_metres * len(xs) ** (-1 / 6)
+        if bandwidth_metres == 0:
+            raise ValueError("every point is at the same place, so give bandwidth_km")
 
-    # KDE
-    xy = np.vstack([xs, ys])
-    try:
-        kde = gaussian_kde(xy, bw_method=bw_factor, weights=weights)
-    except Exception:
-        kde = gaussian_kde(xy, bw_method="scott", weights=weights)
+    kde = KernelDensity(
+        bandwidth=bandwidth_metres, rtol=DENSITY_RELATIVE_TOLERANCE
+    ).fit(np.column_stack([xs, ys]), sample_weight=weights)
 
     # Build evaluation grid
     pad = (xs.max() - xs.min()) * 0.08 or 1000
@@ -107,8 +119,8 @@ def generate_heatmap(
     xi = np.linspace(x_min, x_max, grid_size)
     yi = np.linspace(y_min, y_max, grid_size)
     Xi, Yi = np.meshgrid(xi, yi)
-    positions = np.vstack([Xi.ravel(), Yi.ravel()])
-    Z = kde(positions).reshape(grid_size, grid_size)
+    positions = np.column_stack([Xi.ravel(), Yi.ravel()])
+    Z = np.exp(kde.score_samples(positions)).reshape(grid_size, grid_size)
 
     # Plot
     fig, ax = plt.subplots(1, 1, figsize=(10, 8))
@@ -123,7 +135,7 @@ def generate_heatmap(
         extent=[x_min, x_max, y_min, y_max],
         cmap="YlOrRd",
         alpha=0.85,
-        aspect="auto",
+        aspect="equal",
     )
 
     # Scatter the actual points underneath
@@ -136,7 +148,7 @@ def generate_heatmap(
 
     weight_note = (
         f" (weighted by {value_column})"
-        if value_column and weights is not None
+        if value_column
         else ""
     )
     ax.set_title(
@@ -145,8 +157,8 @@ def generate_heatmap(
         fontsize=11,
         pad=10,
     )
-    ax.set_xlabel("Easting (m)", color="#475569", fontsize=8)
-    ax.set_ylabel("Northing (m)", color="#475569", fontsize=8)
+    ax.set_xlabel("Metres east of the centre", color="#475569", fontsize=8)
+    ax.set_ylabel("Metres north of the centre", color="#475569", fontsize=8)
     ax.tick_params(colors="#475569", labelsize=7)
     for spine in ax.spines.values():
         spine.set_edgecolor("#2d3148")

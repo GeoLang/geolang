@@ -29,10 +29,12 @@ def ghsl_sum(polygon, raster_path: str | None) -> float | None:
     import geopandas as gpd
     import numpy as np
     from rasterio.mask import mask as rio_mask
-    from shapely.geometry import mapping
+    from shapely.geometry import box, mapping
 
     with open_raster_file(raster_path) as src:
         geom = gpd.GeoSeries([polygon], crs="EPSG:4326").to_crs(src.crs).iloc[0]
+        if not box(*src.bounds).covers(geom):
+            return None
         nodata = src.nodata if src.nodata is not None else -9999
         out_image, _ = rio_mask(src, [mapping(geom)], crop=True, nodata=nodata)
         data = out_image[0].astype(float)

@@ -7,7 +7,9 @@ import pyproj
 import pytest
 import rasterio
 from rasterio.transform import from_origin
+from shapely.geometry import box
 
+from src.agents.tools._population import WORLDPOP_SOURCE, population_inside
 from src.agents.tools.query_zonal_population import query_zonal_population
 from src.core.errors import PathRefused
 from tests.test_tools import (
@@ -86,6 +88,34 @@ def test_without_a_raster_worldpop_is_asked_once_for_the_total(monkeypatch, tool
     assert f"total {PYRAMID_TOTAL:,} people" in result, result
     assert "No breakdown by zone" in result
     assert "population" not in gpd.read_file(tool_outputs / "zones.gpkg").columns
+
+
+@pytest.mark.parametrize("raster_cells", [10, 20])
+def test_worldpop_answers_where_the_raster_does_not_cover_the_polygon(
+    monkeypatch, tool_outputs, tmp_path, raster_cells
+):
+    polygon = box(LON + 0.015, LAT - 0.01, LON + 0.035, LAT + 0.01)
+    half_width = raster_cells * 0.002 / 2
+    raster_area = box(LON - half_width, LAT - half_width, LON + half_width, LAT + half_width)
+    assert not raster_area.covers(polygon)
+    assert raster_area.intersects(polygon) == (raster_cells == 20)
+    _write_pop_raster(tmp_path / "ghsl_pop.tif", size=raster_cells)
+    monkeypatch.setitem(sys.modules, "requests", _fake_worldpop())
+
+    assert population_inside(polygon) == (PYRAMID_TOTAL, WORLDPOP_SOURCE)
+
+
+def test_the_stacks_raster_is_read_from_the_population_directory(tool_outputs, tmp_path):
+    write_isochrones(tool_outputs, {5: 1000})
+    (tmp_path / "population").mkdir()
+    transform = _write_pop_raster(tmp_path / "population" / "ghsl_pop.tif")
+
+    result = query_zonal_population("isochrones.gpkg", "Leicester", output_filename="zones")
+
+    inside = _cells_inside(transform, _circle(1000).geometry.iloc[0])
+    population = gpd.read_file(tool_outputs / "zones.gpkg")["population"].iloc[0]
+    assert population == pytest.approx(inside, rel=0.01)
+    assert "GHS-POP" in result
 
 
 def test_a_named_raster_that_is_missing_is_not_swapped_for_the_default(tool_outputs, tmp_path):

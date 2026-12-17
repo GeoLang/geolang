@@ -1,11 +1,11 @@
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional
 from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_output_path
 
 from ._attribute_filter import attribute_filter_mask
 
-ALLOWED_FUNCTIONS = {"read_file", "sjoin", "proximity_analysis", "filter"}
+ALLOWED_FUNCTIONS = {"read_file", "filter"}
 # the 50m world countries layer has 242 rows
 READ_FILE_ROW_LIMIT = 300
 
@@ -13,7 +13,7 @@ READ_FILE_ROW_LIMIT = 300
 class GeopandasArgs(BaseModel):
     function_name: str = Field(
         ...,
-        description="One of: read_file, sjoin, proximity_analysis, filter",
+        description="One of: read_file, filter",
     )
     filter_query: Optional[str] = Field(
         None,
@@ -22,14 +22,6 @@ class GeopandasArgs(BaseModel):
     dataset_path: Optional[str] = Field(
         None,
         description="Filename of a layer in outputs/, user_data/ or a natural earth set",
-    )
-    point_coords: Optional[List[float]] = Field(
-        None, description="[lon, lat] for proximity_analysis"
-    )
-    distance_m: Optional[float] = Field(5000, description="Buffer distance in metres")
-    how: Optional[str] = Field(None, description="sjoin: 'inner' or 'left'")
-    predicate: Optional[str] = Field(
-        None, description="sjoin: 'intersects' or 'within'"
     )
     output_path: Optional[str] = Field(
         None, description="Output filename for filter"
@@ -46,24 +38,18 @@ class GeopandasArgs(BaseModel):
 def geopandas_api(
     function_name: str,
     dataset_path: Optional[str] = None,
-    point_coords: Optional[List[float]] = None,
-    distance_m: Optional[float] = 5000,
-    how: Optional[str] = None,
-    predicate: Optional[str] = None,
     output_path: Optional[str] = None,
     filter_query: Optional[str] = None,
     columns: Optional[str] = None,
 ) -> str:
     """
-    Execute GeoPandas operations dynamically.
+    Read the columns and values of a layer, or filter it by column comparisons.
     """
     kwargs = {
         k: v for k, v in locals().items() if k != "function_name" and v is not None
     }
 
     import os
-    import geopandas as gpd
-    from shapely.geometry import Point
 
     log = []
     log.append("=== GEOPANDAS_API EXECUTION ===")
@@ -79,13 +65,12 @@ def geopandas_api(
             f"function_name '{func_name}' is not supported, use one of {ALLOWED_FUNCTIONS}"
         )
 
-    if func_name in {"read_file", "proximity_analysis"} and not dataset_path:
+    if func_name == "read_file" and not dataset_path:
         dataset_path = "ne_110m_populated_places.shp"
         log.append(f"Default dataset_path: {dataset_path}")
 
     if dataset_path:
         dataset_path = tool_input_path("dataset_path", dataset_path)
-        kwargs["dataset_path"] = dataset_path
 
     if func_name == "filter":
         if not dataset_path:
@@ -109,68 +94,27 @@ def geopandas_api(
             f"Saved to outputs/{output_name}"
         )
 
-    if func_name == "read_file":
-        gdf = read_layer_file(dataset_path)
-        available = [c for c in gdf.columns if c != gdf.geometry.name]
-        log.append(f"Loaded {len(gdf)} rows")
-        summary = f"{len(gdf)} features. Columns: {', '.join(available)}"
-        wanted = [c.strip() for c in (columns or "").split(",") if c.strip()]
-        unknown = [c for c in wanted if c not in available]
-        if unknown:
-            raise ValueError(f"no column {', '.join(unknown)} in this file. {summary}")
-        log.append("\n=== SUCCESS ===")
-        if not wanted:
-            return "\n".join(log) + (
-                f"\n\nRESULT: {summary}. No values were read: call read_file "
-                "again with columns set to the ones you need."
-            )
-        rows = gdf[wanted].head(READ_FILE_ROW_LIMIT).to_csv(index=False)
-        cut = (
-            f" Only the first {READ_FILE_ROW_LIMIT} rows are shown."
-            if len(gdf) > READ_FILE_ROW_LIMIT
-            else ""
-        )
-        return "\n".join(log) + f"\n\nRESULT: {summary}.{cut}\n{rows}"
-
-    if func_name == "proximity_analysis":
-        point_coords = point_coords or [0.0, 0.0]
-        distance_m = distance_m or 5000.0
-
-        point = Point(point_coords[0], point_coords[1])
-        gdf_point = gpd.GeoDataFrame(geometry=[point], crs="EPSG:4326")
-        cities = read_layer_file(dataset_path)
-
-        gdf_point = gdf_point.to_crs("EPSG:32610")
-        cities = cities.to_crs("EPSG:32610")
-
-        matches = cities[cities.distance(gdf_point.geometry.iloc[0]) < distance_m]
-        if not matches.empty:
-            city = (
-                matches["NAME"].iloc[0] if "NAME" in matches.columns else "Unknown"
-            )
-            country = (
-                matches["SOV0NAME"].iloc[0]
-                if "SOV0NAME" in matches.columns
-                else "Unknown"
-            )
-            log.append(f"Found: {city}, {country}")
-            log.append("\n=== SUCCESS ===")
-            return (
-                "\n".join(log)
-                + f"\n\nRESULT: city={city},country={country},context=Found within {distance_m}m"
-            )
-        else:
-            log.append("No match found")
-            log.append("\n=== SUCCESS ===")
-            return (
-                "\n".join(log)
-                + "\n\nRESULT: city=Unknown,country=Unknown,context=No match"
-            )
-
-    result = getattr(gpd, func_name)(**kwargs)
-    log.append(f"Executed {func_name}")
+    gdf = read_layer_file(dataset_path)
+    available = [c for c in gdf.columns if c != gdf.geometry.name]
+    log.append(f"Loaded {len(gdf)} rows")
+    summary = f"{len(gdf)} features. Columns: {', '.join(available)}"
+    wanted = [c.strip() for c in (columns or "").split(",") if c.strip()]
+    unknown = [c for c in wanted if c not in available]
+    if unknown:
+        raise ValueError(f"no column {', '.join(unknown)} in this file. {summary}")
     log.append("\n=== SUCCESS ===")
-    return "\n".join(log) + f"\n\nRESULT: {str(result)}"
+    if not wanted:
+        return "\n".join(log) + (
+            f"\n\nRESULT: {summary}. No values were read: call read_file "
+            "again with columns set to the ones you need."
+        )
+    rows = gdf[wanted].head(READ_FILE_ROW_LIMIT).to_csv(index=False)
+    cut = (
+        f" Only the first {READ_FILE_ROW_LIMIT} rows are shown."
+        if len(gdf) > READ_FILE_ROW_LIMIT
+        else ""
+    )
+    return "\n".join(log) + f"\n\nRESULT: {summary}.{cut}\n{rows}"
 
 
 # Required for auto-registration

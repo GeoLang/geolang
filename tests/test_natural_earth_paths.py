@@ -228,3 +228,35 @@ def test_a_missing_shared_directory_is_created_by_the_first_download(
     assert target.read_text() == "shape"
     assert str(target) in result
     assert not caller_copy(exec_dir).exists()
+
+
+@pytest.fixture
+def physical_rivers_only(monkeypatch, natural_earth_server):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zip_file:
+        zip_file.writestr("ne_110m_rivers_lake_centerlines.shp", "rivers")
+    published = "/110m_physical/ne_110m_rivers_lake_centerlines.zip"
+
+    def get(url, **kwargs):
+        response = requests.Response()
+        response.status_code = 200 if url.endswith(published) else 404
+        response.raw = io.BytesIO(archive.getvalue())
+        return response
+
+    monkeypatch.setattr(requests, "get", get)
+    return natural_earth_server.exec_dir / "natural_earth" / "110m"
+
+
+def test_rivers_come_from_the_physical_directory(physical_rivers_only):
+    result = download_natural_earth_dataset(dataset="rivers_lake_centerlines")
+
+    target = physical_rivers_only / "ne_110m_rivers_lake_centerlines.shp"
+    assert str(target) in result
+    assert target.read_text() == "rivers"
+
+
+def test_a_dataset_in_neither_directory_is_named(physical_rivers_only):
+    result = download_natural_earth_dataset(dataset="rivers")
+
+    assert result.startswith("ERROR")
+    assert "Natural Earth has no rivers dataset at 110m" in result

@@ -217,6 +217,20 @@ A tool argument that names a file is a filename, not a path. It is looked up in 
 
 `plan_workflow` and `run_workflow` rewrite each `[[source]]` and `[[sink]]` `path` into the caller's own directories before the manifest reaches geodukt: `outputs/foo.gpkg` becomes `outputs/<caller>/foo.gpkg`, which is what `list_outputs` and the download routes serve. An absolute path outside those directories is refused. A manifest that writes a path as a quoted key or inside an inline table is refused, because the rewrite only reads `path = "<file>"` lines. geodukt checks the same paths itself when it is started with `--caller-root outputs --caller-root user_data`, as the platform compose file does.
 
+### Population raster
+
+Population counts come from one GHS-POP raster at `TOOL_EXEC_DIR/population/ghsl_pop.tif`, shared by every caller. A caller's own `ghsl_pop.tif` is used before it. Where no raster covers the area, the tools ask the WorldPop API for a total. The global 1 km raster is a 322 MB download:
+
+```bash
+name=GHS_POP_E2020_GLOBE_R2023A_4326_30ss
+curl -fLO "https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_POP_GLOBE_R2023A/$name/V1-0/${name}_V1_0.zip"
+python -m zipfile -e "${name}_V1_0.zip" .
+mkdir -p population
+mv "${name}_V1_0.tif" population/ghsl_pop.tif
+```
+
+With an executor configured, the executor is the process that needs the directory, read-only.
+
 ### MCP for outside agents
 
 The tools are served over the Model Context Protocol at `POST /mcp`, which is `/agent/mcp` behind the platform proxy. It takes a token of its own, so mint one first:

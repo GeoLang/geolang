@@ -3,11 +3,8 @@ import pathlib
 import geopandas as gpd
 import pytest
 
-from src.agents.tools.geopandas_api import ALLOWED_FUNCTIONS, geopandas_api
+from src.agents.tools.geopandas_api import geopandas_api
 from src.core import utils
-
-# handled by a branch in the tool rather than by a geopandas attribute
-LOCAL_FUNCTIONS = {"filter", "proximity_analysis"}
 
 
 @pytest.fixture
@@ -18,11 +15,6 @@ def outputs(tmp_path, monkeypatch):
     monkeypatch.setattr(utils, "OUTPUTS_ROOT", str(tmp_path / "outputs"))
     monkeypatch.setattr(utils, "USER_DATA_ROOT", tmp_path / "user_data")
     return pathlib.Path(utils.caller_outputs_dir())
-
-
-@pytest.mark.parametrize("function_name", sorted(ALLOWED_FUNCTIONS))
-def test_every_advertised_function_is_one_the_tool_can_run(function_name):
-    assert function_name in LOCAL_FUNCTIONS or hasattr(gpd, function_name)
 
 
 @pytest.mark.parametrize("function_name", ["buffer", "to_file"])

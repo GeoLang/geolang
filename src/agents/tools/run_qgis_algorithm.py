@@ -1,5 +1,6 @@
 import os
 import json
+import re
 from pydantic import BaseModel, Field
 from typing import Optional
 from src.core.qgis_session import (
@@ -27,17 +28,39 @@ DESTINATION_TYPES = frozenset(
         "vectorTileDestination",
     }
 )
-# these name layers inside a structure this tool cannot take apart, so a path in
-# one of them would reach QGIS unchecked
-UNRESOLVABLE_LAYER_TYPES = frozenset(
+# these can name files in a form this tool cannot take apart, so a path in one of
+# them would reach QGIS unchecked
+UNRESOLVABLE_TYPES = frozenset(
     {
         "alignrasterlayers",
+        # PROJ opens the grid files a pipeline names
+        "coordinateoperation",
         "dxflayers",
+        "geometry",
         "idw_interpolation_data",
         "tininputlayers",
         "vectortilewriterlayers",
     }
 )
+CRS_CODE = r"(?:EPSG|ESRI|IAU_2015|IGNF|OGC):[A-Za-z0-9]+"
+NUMBER = r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?"
+SEPARATOR = " *, *"
+OPTIONAL_CRS = rf"(?: *\[{CRS_CODE}\])?"
+# QGIS opens any other crs or extent string as a layer, and a PROJ string can name grid files
+ACCEPTED_FORM_BY_TYPE = {
+    "crs": (
+        re.compile(CRS_CODE, re.IGNORECASE),
+        "an authority code such as 'EPSG:4326'",
+    ),
+    "extent": (
+        re.compile(SEPARATOR.join([NUMBER] * 4) + OPTIONAL_CRS, re.IGNORECASE),
+        "'xmin,xmax,ymin,ymax', with an optional CRS, such as '-80,-79,43,44 [EPSG:4326]'",
+    ),
+    "point": (
+        re.compile(SEPARATOR.join([NUMBER] * 2) + OPTIONAL_CRS, re.IGNORECASE),
+        "'x,y', with an optional CRS, such as '-79.4,43.7 [EPSG:4326]'",
+    ),
+}
 # a destination named this is written to a temporary file QGIS picks
 TEMPORARY_OUTPUT = "TEMPORARY_OUTPUT"
 
@@ -57,15 +80,24 @@ def confined_parameter(key, value, parameter_type):
     string refused ordinary values instead: a field calculator FORMULA of
     `"population" / "area"` looks exactly like a path.
     """
-    if parameter_type in UNRESOLVABLE_LAYER_TYPES:
+    if value is None:
+        return value
+    if parameter_type in UNRESOLVABLE_TYPES and value != "":
         raise PathRefused(
-            f"parameters.{key} names layers in a form this tool cannot confine "
+            f"parameters.{key} can name files in a form this tool cannot confine "
             f"to your own files, so '{key}' cannot be used here."
         )
     if isinstance(value, list):
         return [confined_parameter(key, item, parameter_type) for item in value]
+    if parameter_type in ACCEPTED_FORM_BY_TYPE and value != "":
+        pattern, accepted_form = ACCEPTED_FORM_BY_TYPE[parameter_type]
+        if not isinstance(value, str) or not pattern.fullmatch(value.strip()):
+            raise PathRefused(
+                f"parameters.{key} must be {accepted_form}, not {json.dumps(value)}"
+            )
+        return value.strip()
     names_a_file = parameter_type in DESTINATION_TYPES or parameter_type in INPUT_FILE_TYPES
-    if names_a_file and value is not None and not isinstance(value, str):
+    if names_a_file and not isinstance(value, str):
         raise PathRefused(
             f"parameters.{key} names a file, so it must be a filename written as "
             f"a string, not {type(value).__name__} {json.dumps(value)}"

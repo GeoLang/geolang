@@ -29,7 +29,7 @@ def list_user_datasets() -> str:
             f"\n  Name: {ds['name']}"
             # the filename is what a tool argument takes: a path would be refused
             f"\n  Filename: {ds['filename']}"
-            f"\n  Geometry: {ds['geometry_type']}, {ds['row_count']} features, CRS: {ds['crs']}"
+            f"\n  Geometry: {ds['geometry_type']}, {ds['row_count']} rows, CRS: {ds['crs']}"
             f"\n  Columns: {col_preview}"
         )
     return "\n".join(lines)
