@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.geodesic import circle_around
 from src.core.layer_files import open_raster_file
 from src.core.layer_files import read_layer_file
 from src.core.place_lookup import geocode_point, place_not_found
@@ -9,6 +10,10 @@ from src.core.utils import (
     tool_input_path_or_none,
     tool_output_path,
 )
+
+from ._osm_features import osm_features_inside
+
+DEFAULT_STUDY_RADIUS_M = 10_000
 
 
 class ServiceGapArgs(BaseModel):
@@ -35,7 +40,7 @@ class ServiceGapArgs(BaseModel):
         None,
         description=(
             "Boundary polygon (GPKG) to clip to, a filename in outputs/, not a path. "
-            "Defaults to a bounding box around place_name."
+            "Defaults to a 10 km circle around place_name."
         ),
     )
     grid_resolution_m: int = Field(
@@ -53,6 +58,26 @@ class ServiceGapArgs(BaseModel):
         None,
         description="Output name, no extension.",
     )
+
+
+def population_per_cell(raster_path, grid_transform, grid_shape, metric_crs):
+    import numpy as np
+    import rasterio
+    from rasterio.warp import Resampling, reproject
+
+    populations = np.full(grid_shape, np.nan)
+    with open_raster_file(raster_path) as raster:
+        reproject(
+            rasterio.band(raster, 1),
+            populations,
+            src_nodata=raster.nodata,
+            dst_transform=grid_transform,
+            dst_crs=metric_crs,
+            dst_nodata=np.nan,
+            # splits a raster cell between the grid cells it overlaps
+            resampling=Resampling.sum,
+        )
+    return populations
 
 
 def service_gap(
@@ -78,8 +103,15 @@ def service_gap(
         import geopandas as gpd
         import numpy as np
         import re
-        from shapely.geometry import Point, box
-        import osmnx as ox
+        import shapely
+        from shapely.geometry import box
+
+        population_raster = population_raster_path() if population_weight else None
+        if population_weight and not population_raster:
+            return (
+                "population_weight needs a GHS-POP raster and there is none. Upload one "
+                "as ghsl_pop.tif, or leave population_weight out."
+            )
 
         # ── Study area ──────────────────────────────────────────────────────────
         if boundary_path:
@@ -100,16 +132,33 @@ def service_gap(
                 if location is None:
                     return place_not_found(place_name)
                 lat, lon = location
-            # 10km square around centroid as default study area
-            center_gdf = gpd.GeoDataFrame(
-                geometry=[Point(lon, lat)], crs="EPSG:4326"
-            ).to_crs("EPSG:3857")
-            buf = center_gdf.geometry.iloc[0].buffer(10000)
-            study_poly = (
-                gpd.GeoDataFrame(geometry=[buf], crs="EPSG:3857")
-                .to_crs("EPSG:4326")
-                .geometry.iloc[0]
-            )
+            study_poly = circle_around(lon, lat, DEFAULT_STUDY_RADIUS_M)
+
+        # ── Project to metric CRS ───────────────────────────────────────────────
+        utm_zone = int((lon + 180) / 6) + 1
+        utm_epsg = 32600 + utm_zone if lat >= 0 else 32700 + utm_zone
+        metric_crs = f"EPSG:{utm_epsg}"
+
+        study_gdf = gpd.GeoDataFrame(geometry=[study_poly], crs="EPSG:4326").to_crs(
+            metric_crs
+        )
+        study_bounds = study_gdf.total_bounds  # minx, miny, maxx, maxy
+        minx, miny, maxx, maxy = study_bounds
+
+        # ── Build grid ──────────────────────────────────────────────────────────
+        res = max(100, int(grid_resolution_m))
+        xs = np.arange(minx + res / 2, maxx, res)
+        ys = np.arange(miny + res / 2, maxy, res)
+
+        if len(xs) * len(ys) > 50000:
+            # Auto-coarsen if grid would be too large
+            res = int(np.sqrt((maxx - minx) * (maxy - miny) / 50000))
+            xs = np.arange(minx + res / 2, maxx, res)
+            ys = np.arange(miny + res / 2, maxy, res)
+
+        radius_m = service_radius_km * 1000
+        served_thresh = radius_m
+        underserved_thresh = radius_m * 3
 
         # ── Service facilities ──────────────────────────────────────────────────
         OSM_SERVICE_TAGS = {
@@ -135,6 +184,7 @@ def service_gap(
             "clinics": {"amenity": ["clinic", "doctors", "dentist"]},
         }
 
+        searched_area = None
         svc_full = tool_input_path_or_none("service_path", service_path)
         if svc_full:
             gdf_svc = read_layer_file(svc_full)
@@ -153,15 +203,22 @@ def service_gap(
                         f"Known types: {', '.join(OSM_SERVICE_TAGS.keys())}. "
                         f"Or use key=value syntax like 'amenity=hospital'."
                     )
+            # a cell centre can be up to one cell outside the study area
+            searched_area = study_gdf.geometry.iloc[0].buffer(underserved_thresh + res)
             try:
-                gdf_svc = ox.features_from_point((lat, lon), tags=tags, dist=15000)
-                if gdf_svc.empty:
-                    return f"No '{service_path}' features found within 15km of {place_name}."
-                # Keep only geometry + name
-                keep = [c for c in ["name", "geometry"] if c in gdf_svc.columns]
-                gdf_svc = gdf_svc[keep].reset_index(drop=True)
+                gdf_svc = osm_features_inside(
+                    gpd.GeoSeries([searched_area], crs=metric_crs)
+                    .to_crs("EPSG:4326")
+                    .iloc[0],
+                    tags,
+                )
             except Exception as e:
                 return f"Could not download OSM data for '{service_path}': {e}"
+            if gdf_svc.empty:
+                return (
+                    f"No '{service_path}' features found in the study area or within "
+                    f"{underserved_thresh / 1000:g}km of it, so all of it is a gap."
+                )
 
         if gdf_svc.empty:
             return f"Service layer is empty: {service_path}"
@@ -169,17 +226,6 @@ def service_gap(
         if gdf_svc.crs is None:
             gdf_svc = gdf_svc.set_crs("EPSG:4326")
         gdf_svc = gdf_svc.to_crs("EPSG:4326")
-
-        # ── Project to metric CRS ───────────────────────────────────────────────
-        utm_zone = int((lon + 180) / 6) + 1
-        utm_epsg = 32600 + utm_zone if lat >= 0 else 32700 + utm_zone
-        metric_crs = f"EPSG:{utm_epsg}"
-
-        study_gdf = gpd.GeoDataFrame(geometry=[study_poly], crs="EPSG:4326").to_crs(
-            metric_crs
-        )
-        study_bounds = study_gdf.total_bounds  # minx, miny, maxx, maxy
-        minx, miny, maxx, maxy = study_bounds
 
         # Use centroids for polygon services
         gdf_svc_m = gdf_svc.to_crs(metric_crs)
@@ -196,17 +242,6 @@ def service_gap(
         )
         if len(svc_pts) == 0:
             return "Service layer has no valid geometries."
-
-        # ── Build grid ──────────────────────────────────────────────────────────
-        res = max(100, int(grid_resolution_m))
-        xs = np.arange(minx + res / 2, maxx, res)
-        ys = np.arange(miny + res / 2, maxy, res)
-
-        if len(xs) * len(ys) > 50000:
-            # Auto-coarsen if grid would be too large
-            res = int(np.sqrt((maxx - minx) * (maxy - miny) / 50000))
-            xs = np.arange(minx + res / 2, maxx, res)
-            ys = np.arange(miny + res / 2, maxy, res)
 
         # Build vectorised distance calculation using broadcasting
         # For each grid cell centre, compute minimum distance to any facility
@@ -226,38 +261,26 @@ def service_gap(
             dists = np.sqrt(dx**2 + dy**2)
             min_dists[i : i + batch] = dists.min(axis=1)
 
-        radius_m = service_radius_km * 1000
-        served_thresh = radius_m
-        underserved_thresh = radius_m * 3
+        nearest_is_known = np.ones(len(gx_flat), dtype=bool)
+        if searched_area is not None:
+            # a facility past the searched edge can be nearer than the one found
+            nearest_is_known = min_dists <= shapely.distance(
+                shapely.points(gx_flat, gy_flat), searched_area.boundary
+            )
 
         # ── Optional population weighting ───────────────────────────────────────
         pop_vals = None
-        if population_weight:
-            pop_tif = population_raster_path()
-            if pop_tif:
-                try:
-                    from rasterio.transform import rowcol
-                    from rasterio.warp import transform as rio_transform
+        if population_raster:
+            from rasterio import Affine
 
-                    with open_raster_file(pop_tif) as src:
-                        # Transform grid centres from UTM to raster CRS
-                        lons, lats = rio_transform(
-                            metric_crs,
-                            src.crs.to_string(),
-                            gx_flat.tolist(),
-                            gy_flat.tolist(),
-                        )
-                        rows, cols = rowcol(src.transform, lons, lats)
-                        rows = np.clip(np.array(rows), 0, src.height - 1)
-                        cols = np.clip(np.array(cols), 0, src.width - 1)
-                        data = src.read(1)
-                        nodata = src.nodata
-                        pop_vals = data[rows, cols].astype(float)
-                        if nodata is not None:
-                            pop_vals[pop_vals == nodata] = 0
-                        pop_vals = np.maximum(pop_vals, 0)
-                except Exception:
-                    pop_vals = None
+            pop_vals = population_per_cell(
+                population_raster,
+                Affine(res, 0, minx, 0, res, miny),
+                gx.shape,
+                metric_crs,
+            ).ravel()
+            if np.isnan(pop_vals).all():
+                return "The population raster does not cover the study area."
 
         # ── Build grid cell polygons ─────────────────────────────────────────────
         study_union_m = study_gdf.union_all()
@@ -287,12 +310,13 @@ def service_gap(
 
             row = {
                 "geometry": cell_clipped,
-                "min_dist_m": round(d, 0),
+                "min_dist_m": round(d, 0) if nearest_is_known[idx] else float("nan"),
                 "gap_class": gap_class,
                 "gap_score": gap_score,
             }
             if pop_vals is not None:
-                row["population"] = round(float(pop_vals[idx]), 1)
+                share_in_study_area = cell_clipped.area / cell.area
+                row["population"] = float(pop_vals[idx]) * share_in_study_area
             rows_data.append(row)
 
         if not rows_data:
@@ -322,10 +346,16 @@ def service_gap(
         pct_under = round(n_under / total_cells * 100, 1) if total_cells else 0
 
         pop_note = ""
-        if pop_vals is not None and "population" in out_gdf.columns:
+        if pop_vals is not None:
             pop_gap = int(out_gdf[out_gdf["gap_score"] == 2]["population"].sum())
             pop_under = int(out_gdf[out_gdf["gap_score"] == 1]["population"].sum())
             pop_note = f" Estimated population in gaps: {pop_gap:,}, underserved: {pop_under:,}."
+            uncovered = int(out_gdf["population"].isna().sum())
+            if uncovered:
+                pop_note += (
+                    f" {uncovered} cells are outside the population raster and are "
+                    "not counted."
+                )
 
         return (
             f"Service gap analysis for '{place_name}' — {service_path} within {service_radius_km}km. "

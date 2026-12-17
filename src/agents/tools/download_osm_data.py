@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.geodesic import geodesic_area_km2, geodesic_length_km
 from src.core.place_lookup import (
     first_outlined_hit,
     geocode,
@@ -124,12 +125,12 @@ def _named_feature_gdf(feature_name: str, tags: dict):
     return gdf.reset_index(drop=True), label
 
 
-def _place_area_km2(bbox):
-    import geopandas as gpd
-    from shapely.geometry import box
+def _road_edges(graph):
+    import osmnx as ox
 
-    area = gpd.GeoSeries([box(*bbox)], crs="EPSG:4326")
-    return float(area.to_crs(area.estimate_utm_crs()).area.iloc[0]) / 1e6
+    # osmnx graphs carry a two-way street once per direction
+    edges = ox.graph_to_gdfs(ox.convert.to_undirected(graph), nodes=False)
+    return edges.reset_index(drop=True)
 
 
 def _polygon_outline(place):
@@ -209,7 +210,7 @@ def download_osm_data(
                     G = ox.graph_from_point(
                         (_lat, _lon), dist=radius, network_type="all"
                     )
-                    gdf = ox.graph_to_gdfs(G, nodes=False).reset_index(drop=True)
+                    gdf = _road_edges(G)
                 else:
                     radius = radius_m or DEFAULT_RADIUS_M
                     gdf = ox.features_from_point((_lat, _lon), tags=tags, dist=radius)
@@ -239,13 +240,14 @@ def download_osm_data(
         # Download: the place's outline when it has one, point+radius for addresses
         if not _coord_download:
             import warnings
+            from shapely.geometry import box
 
             results = geocode(place_name, limit=PLACE_CANDIDATES)
             if not results:
                 return place_not_found(place_name)
             place = first_outlined_hit(results)
             if place is not None and place["bbox"] is not None:
-                area_km2 = _place_area_km2(place["bbox"])
+                area_km2 = geodesic_area_km2(box(*place["bbox"]))
                 if area_km2 > MAX_PLACE_AREA_KM2:
                     return (
                         f"'{place_name}' covers {area_km2:,.0f} km2 and a full "
@@ -267,7 +269,7 @@ def download_osm_data(
                         )
                     else:
                         G = ox.graph_from_polygon(outline, network_type="all")
-                    gdf = ox.graph_to_gdfs(G, nodes=False).reset_index(drop=True)
+                    gdf = _road_edges(G)
                 else:
                     if outline is None:
                         gdf = ox.features_from_point(
@@ -337,14 +339,9 @@ def download_osm_data(
         if gdf.crs and gdf.crs.to_epsg() != 4326:
             gdf = gdf.to_crs("EPSG:4326")
 
-        # Save — if mixed geometry types, keep only the dominant type
         geom_counts = gdf.geometry.geom_type.value_counts()
         if geom_counts.empty:
             return f"Downloaded data for {place_name} but no valid geometries found."
-
-        dominant = geom_counts.index[0]
-        if gdf.geometry.geom_type.nunique() > 1:
-            gdf = gdf[gdf.geometry.geom_type == dominant].copy()
 
         try:
             gdf.to_file(output_path, driver="GPKG")
@@ -363,19 +360,18 @@ def download_osm_data(
             if named_feature_label
             else place_name
         )
+        type_counts = ", ".join(
+            f"{count} {geom_type}" for geom_type, count in geom_counts.items()
+        )
         parts = [
-            f"Downloaded {len(gdf)} {data_type} features ({dominant}) for {source}.",
+            f"Downloaded {len(gdf)} {data_type} features ({type_counts}) for {source}.",
             f"Saved to outputs/{output_filename}.gpkg.",
         ]
 
         # length tells the caller at a glance whether they got the whole feature or
         # a piece of it, which a feature count cannot
-        if "Line" in dominant:
-            from pyproj import Geod
-
-            length_km = (
-                sum(Geod(ellps="WGS84").geometry_length(g) for g in gdf.geometry) / 1000
-            )
+        if "Line" in geom_counts.index[0]:
+            length_km = gdf.geometry.dropna().map(geodesic_length_km).sum()
             parts.append(f"Total length: {length_km:,.1f} km.")
 
         if duplicates_dropped:

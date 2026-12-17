@@ -10,10 +10,11 @@ call in the suite runs in the test process.
 """
 
 import os
+import pathlib
 
 import pytest
 
-from src.core import external_pacing
+from src.core import external_pacing, utils
 from src.core.auth import UNAUTHENTICATED_ENV
 from src.core.place_lookup import GEOKODE_URL_ENV
 from src.core.tool_executor import EXECUTOR_SECRET_ENV
@@ -23,6 +24,15 @@ os.environ.setdefault(UNAUTHENTICATED_ENV, "1")
 os.environ.setdefault(EXECUTOR_SECRET_ENV, "test-executor-secret")
 # a geocoder set in the shell would otherwise answer tests over the network
 os.environ.pop(GEOKODE_URL_ENV, None)
+
+
+@pytest.fixture
+def tool_outputs(monkeypatch, tmp_path):
+    monkeypatch.setenv("TOOL_EXEC_DIR", str(tmp_path))
+    monkeypatch.setattr(utils, "EXEC_DIR", str(tmp_path))
+    monkeypatch.setattr(utils, "OUTPUTS_ROOT", str(tmp_path / "outputs"))
+    monkeypatch.setattr(utils, "USER_DATA_ROOT", tmp_path / "user_data")
+    return pathlib.Path(utils.caller_outputs_dir())
 
 
 @pytest.fixture

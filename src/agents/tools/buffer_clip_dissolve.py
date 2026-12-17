@@ -1,20 +1,11 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.geodesic import metric_crs_centred_on
 from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_output_path
 
 WGS84 = "EPSG:4326"
-AZIMUTHAL_EQUIDISTANT = "+proj=aeqd +lat_0={lat} +lon_0={lon} +datum=WGS84 +units=m"
 METRES_PER_KILOMETRE = 1000
-
-
-def metric_crs_centred_on(center_lon: float, center_lat: float) -> str:
-    """A projection whose metres are true distances from this point.
-
-    In web mercator the same buffer comes out short by cos(latitude), a fifth
-    of it at Athens.
-    """
-    return AZIMUTHAL_EQUIDISTANT.format(lat=center_lat, lon=center_lon)
 
 
 class BufferClipDissolveArgs(BaseModel):

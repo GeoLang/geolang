@@ -108,13 +108,8 @@ def voronoi(
 
         # Add far-away mirror points to ensure finite regions for edge points
         cx, cy = coords[:, 0].mean(), coords[:, 1].mean()
-        radius = (
-            max(
-                clip_poly.bounds[2] - clip_poly.bounds[0],
-                clip_poly.bounds[3] - clip_poly.bounds[1],
-            )
-            * 3
-        )
+        minx, miny, maxx, maxy = clip_poly.union(box(*gdf_m.total_bounds)).bounds
+        radius = max(maxx - minx, maxy - miny) * 3
         mirrors = np.array(
             [
                 [cx + radius, cy],
@@ -133,22 +128,17 @@ def voronoi(
         n_orig = len(coords)
         polygons = []
         for i in range(n_orig):
-            region_idx = vor.point_region[i]
-            region = vor.regions[region_idx]
-            if not region or -1 in region:
-                # Infinite region — use clip_poly as fallback
-                polygons.append(clip_poly)
-                continue
-            verts = vor.vertices[region]
+            verts = vor.vertices[vor.regions[vor.point_region[i]]]
             poly = ShapelyPolygon(verts)
             if not poly.is_valid:
                 poly = poly.buffer(0)
-            clipped = poly.intersection(clip_poly)
-            polygons.append(clipped if not clipped.is_empty else clip_poly)
+            polygons.append(poly.intersection(clip_poly))
 
         # Build output GDF in metric CRS, then reproject to WGS84
         out_rows = []
         for i, poly in enumerate(polygons):
+            if poly.area == 0:
+                continue
             row = {"geometry": poly}
             if label_col and label_col in gdf.columns:
                 row["name"] = gdf.iloc[i][label_col]
@@ -180,10 +170,16 @@ def voronoi(
             if boundary_path
             else " Clipped to convex hull of points."
         )
+        left_out = len(gdf) - len(out_gdf)
+        left_out_note = (
+            f" {left_out} points are left out, their cells do not reach the boundary."
+            if left_out
+            else ""
+        )
         lbl_note = f" Labelled by '{label_col}'." if label_col else ""
 
         return (
-            f"Voronoi tessellation complete: {len(out_gdf)} cells from {len(gdf)} input points.{bnd_note}{lbl_note} "
+            f"Voronoi tessellation complete: {len(out_gdf)} cells from {len(gdf)} input points.{bnd_note}{left_out_note}{lbl_note} "
             f"Saved to outputs/{output_filename}.gpkg. "
             f"Each polygon shows the area closest to one input point."
         )

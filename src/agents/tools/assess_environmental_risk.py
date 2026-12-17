@@ -1,8 +1,16 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.geodesic import (
+    circle_around,
+    geodesic_area_km2,
+    metric_crs_centred_on,
+    percent_covered,
+)
 from src.core.layer_files import read_layer_file
 from src.core.place_lookup import geocode, place_not_found
 from src.core.utils import tool_input_path, tool_output_path
+
+from ._osm_features import osm_features_inside
 
 GEOCODE_CANDIDATES = 10
 
@@ -10,6 +18,9 @@ LOW_BAND_M = 5.0  # same bands query_elevation uses: below 5m high, below 10m mo
 MID_BAND_M = 10.0
 
 OVERPASS_TIMEOUT_S = 90
+
+# the widest distance band scored below
+PROXIMITY_RADIUS_M = 1000
 
 # every OSM layer the score reads, fetched in one query and split by tag after
 OSM_LAYERS = {
@@ -161,7 +172,6 @@ def assess_environmental_risk(
             lat, lon = best["lat"], best["lon"]
         # quantise the anchor so geocoder jitter below ~10m cannot shift the grid
         lat, lon = round(lat, 4), round(lon, 4)
-        center = Point(lon, lat)
 
         # Build analysis area
         if polygon_path:
@@ -171,17 +181,7 @@ def assess_environmental_risk(
                 area_gdf = area_gdf.to_crs("EPSG:4326")
             analysis_poly = area_gdf.union_all()
         else:
-            # buffer in local UTM so radius_km is true metres on the ground, not
-            # 3857 metres (which are stretched by 1/cos(lat))
-            center_gdf = gpd.GeoDataFrame(geometry=[center], crs="EPSG:4326")
-            utm = center_gdf.estimate_utm_crs()
-            buffer_geom = (
-                center_gdf.to_crs(utm).geometry.iloc[0].buffer(radius_km * 1000)
-            )
-            area_gdf = gpd.GeoDataFrame(geometry=[buffer_geom], crs=utm).to_crs(
-                "EPSG:4326"
-            )
-            analysis_poly = area_gdf.geometry.iloc[0]
+            analysis_poly = circle_around(lon, lat, radius_km * 1000)
 
         bounds = analysis_poly.bounds  # minx, miny, maxx, maxy
         warnings = []  # track any data source failures
@@ -239,31 +239,30 @@ def assess_environmental_risk(
 
         # 2 to 5. one Overpass round trip for every layer: four queries on a
         # dense city took minutes and tripped the rate limit between them
-        osm_layers = {}
+        osm_layers = None
         try:
             ox.settings.requests_timeout = OVERPASS_TIMEOUT_S
-            features = ox.features_from_point(
-                (lat, lon), tags=OSM_TAGS, dist=radius_km * 1000
-            ).to_crs("EPSG:3857")
+            features = osm_features_inside(
+                analysis_poly.union(circle_around(lon, lat, PROXIMITY_RADIUS_M)),
+                OSM_TAGS,
+            )
             osm_layers = {
                 name: tagged_rows(features, tags) for name, tags in OSM_LAYERS.items()
             }
         except Exception as e:
-            warnings.append(f"OSM layers (Overpass: {e})")
-        center_proj = (
-            gpd.GeoDataFrame(geometry=[center], crs="EPSG:4326")
-            .to_crs("EPSG:3857")
-            .geometry.iloc[0]
-        )
+            warnings.append(
+                f"OSM layers (Overpass: {e}), so pollution, noise and green space are "
+                "not scored and are left out of the overall score"
+            )
 
         def layer_count(name):
-            layer = osm_layers.get(name)
-            return 0 if layer is None else len(layer)
+            return None if osm_layers is None else len(osm_layers[name])
 
         def nearest_m(name):
-            if layer_count(name) == 0:
+            if not layer_count(name):
                 return None
-            return round(osm_layers[name].distance(center_proj).min(), 0)
+            layer = osm_layers[name].to_crs(metric_crs_centred_on(lon, lat))
+            return round(layer.distance(Point(0, 0)).min(), 0)
 
         water_count = layer_count("water")
         water_dist_m = nearest_m("water")
@@ -272,16 +271,18 @@ def assess_environmental_risk(
         flood_score, flood_label = flood_score_from(elevations, water_dist_m)
 
         # 3. Green space coverage
-        green_area_pct = 0.0
+        green_area_pct = None
         green_count = layer_count("green")
-        if green_count > 0:
-            green_total = osm_layers["green"].geometry.area.sum()
-            area_total = area_gdf.to_crs("EPSG:3857").geometry.area.sum()
-            if area_total > 0:
-                green_area_pct = round((green_total / area_total) * 100, 1)
+        if osm_layers is not None:
+            green_area_pct = round(
+                percent_covered(analysis_poly, osm_layers["green"].geometry), 1
+            )
 
         # Green score (0-10, 10=best)
-        if green_area_pct >= 30:
+        if green_area_pct is None:
+            green_score = None
+            green_label = "UNKNOWN"
+        elif green_area_pct >= 30:
             green_score = 9
             green_label = "EXCELLENT"
         elif green_area_pct >= 15:
@@ -299,7 +300,10 @@ def assess_environmental_risk(
         industrial_dist_m = nearest_m("industrial")
 
         # Pollution score (0-10, 10=worst)
-        if industrial_dist_m is not None and industrial_dist_m < 200:
+        if osm_layers is None:
+            pollution_score = None
+            pollution_label = "UNKNOWN"
+        elif industrial_dist_m is not None and industrial_dist_m < 200:
             pollution_score = 9
             pollution_label = "VERY HIGH"
         elif industrial_dist_m is not None and industrial_dist_m < 500:
@@ -316,7 +320,10 @@ def assess_environmental_risk(
         road_dist_m = nearest_m("roads")
 
         # Noise score (0-10, 10=worst)
-        if road_dist_m is not None and road_dist_m < 50:
+        if osm_layers is None:
+            noise_score = None
+            noise_label = "UNKNOWN"
+        elif road_dist_m is not None and road_dist_m < 50:
             noise_score = 9
             noise_label = "VERY HIGH"
         elif road_dist_m is not None and road_dist_m < 150:
@@ -333,9 +340,10 @@ def assess_environmental_risk(
         scores = []
         if flood_score is not None:
             scores.append(("flood", flood_score, 0.35))
-        scores.append(("pollution", pollution_score, 0.25))
-        scores.append(("noise", noise_score, 0.20))
-        scores.append(("green_deficit", 10 - green_score, 0.20))
+        if osm_layers is not None:
+            scores.append(("pollution", pollution_score, 0.25))
+            scores.append(("noise", noise_score, 0.20))
+            scores.append(("green_deficit", 10 - green_score, 0.20))
 
         total_weight = sum(w for _, _, w in scores)
         overall = (
@@ -360,10 +368,7 @@ def assess_environmental_risk(
             safe = place_name.lower().replace(" ", "_").replace(",", "")[:20].strip("_")
             output_filename = f"{safe}_env_risk"
 
-        area_series = gpd.GeoSeries([analysis_poly], crs="EPSG:4326")
-        area_km2 = round(
-            area_series.to_crs(area_series.estimate_utm_crs()).area.iloc[0] / 1e6, 2
-        )
+        area_km2 = round(geodesic_area_km2(analysis_poly), 2)
 
         summary_gdf = gpd.GeoDataFrame(
             [
@@ -406,21 +411,20 @@ def assess_environmental_risk(
         )
         summary_gdf.to_file(output_path, driver="GPKG")
 
+        def score_text(score, label):
+            return "not measured" if score is None else f"{score}/10 ({label})"
+
         # Build response
         parts = [
             f"Environmental risk assessment for {place_name} ({radius_km}km radius):",
             "",
-            f"OVERALL: {overall}/10 — {overall_label}",
+            f"OVERALL: {'not measured' if overall is None else f'{overall}/10'} — {overall_label}",
             "",
-            f"Flood risk:   {flood_score}/10 ({flood_label}) — mean elevation {elev_mean}m"
+            f"Flood risk:   {score_text(flood_score, flood_label)}"
             + (
-                f", range {elev_min:.0f}–{elev_max:.0f}m"
-                if elev_min is not None
-                else ""
-            )
-            + (
-                f", {low_lying_pct}% of samples below {LOW_BAND_M:.0f}m"
-                if low_lying_pct is not None
+                f" — mean elevation {elev_mean}m, range {elev_min:.0f}–{elev_max:.0f}m, "
+                f"{low_lying_pct}% of samples below {LOW_BAND_M:.0f}m"
+                if elevations
                 else ""
             )
             + (
@@ -428,18 +432,31 @@ def assess_environmental_risk(
                 if water_dist_m is not None
                 else ""
             ),
-            f"Pollution:    {pollution_score}/10 ({pollution_label})"
+            f"Pollution:    {score_text(pollution_score, pollution_label)}"
             + (
                 f" — nearest industrial site {industrial_dist_m:.0f}m away"
-                if industrial_dist_m
+                if industrial_dist_m is not None
                 else ""
             )
-            + f", {industrial_count} industrial zones nearby",
-            f"Noise:        {noise_score}/10 ({noise_label})"
-            + (f" — nearest major road {road_dist_m:.0f}m away" if road_dist_m else ""),
-            f"Green space:  {green_score}/10 ({green_label}) — {green_area_pct}% green coverage, {green_count} green areas",
-            f"Water bodies: {water_count} nearby"
-            + (f", nearest {water_dist_m:.0f}m away" if water_dist_m else ""),
+            + (
+                f", {industrial_count} industrial zones nearby"
+                if industrial_count is not None
+                else ""
+            ),
+            f"Noise:        {score_text(noise_score, noise_label)}"
+            + (
+                f" — nearest major road {road_dist_m:.0f}m away"
+                if road_dist_m is not None
+                else ""
+            ),
+            f"Green space:  {score_text(green_score, green_label)}"
+            + (
+                f" — {green_area_pct}% green coverage, {green_count} green areas"
+                if green_area_pct is not None
+                else ""
+            ),
+            f"Water bodies: {'not measured' if water_count is None else f'{water_count} nearby'}"
+            + (f", nearest {water_dist_m:.0f}m away" if water_dist_m is not None else ""),
         ]
 
         if warnings:

@@ -1,0 +1,184 @@
+import sys
+from types import SimpleNamespace
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import pyproj
+import pytest
+from osmnx._errors import InsufficientResponseError
+from shapely.geometry import Point, box
+
+from src.agents.tools.score_sites import score_sites
+from tests.test_tools import _write_pop_raster
+from tests.test_trade_area import _fake_opentopodata
+
+LAT, LON = 52.6369, -1.1398
+SOUTH_SITE = Point(LON, LAT)
+NORTH_SITE = Point(LON, LAT + 0.05)
+SITES = f"{SOUTH_SITE.y}, {SOUTH_SITE.x}; {NORTH_SITE.y}, {NORTH_SITE.x}"
+NO_MATCH = InsufficientResponseError(
+    "No matching features. Check query location, tags, and log."
+)
+
+
+def fake_osmnx(around_south_site, around_north_site):
+    def features_from_polygon(polygon, tags=None):
+        answer = around_south_site if polygon.contains(SOUTH_SITE) else around_north_site
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return SimpleNamespace(
+        features_from_polygon=features_from_polygon,
+        settings=SimpleNamespace(timeout=180, overpass_rate_limit=True),
+    )
+
+
+def read_scores(outputs):
+    rows = gpd.read_file(outputs / "scores.gpkg")
+    return rows.set_index(rows["lat"].gt(LAT + 0.01).map({True: "north", False: "south"}))
+
+
+@pytest.fixture
+def supermarkets():
+    return gpd.GeoDataFrame(
+        {"shop": ["supermarket", "supermarket"]},
+        geometry=[Point(LON + 0.001, LAT), Point(LON, LAT + 0.002)],
+        crs="EPSG:4326",
+    )
+
+
+def test_population_is_the_people_within_two_kilometres(monkeypatch, tool_outputs, tmp_path):
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(NO_MATCH, NO_MATCH))
+    size = 200
+    people_per_cell = np.where(np.arange(size)[:, None] < 85, 30.0, 10.0)
+    transform = _write_pop_raster(tmp_path / "ghsl_pop.tif", value=people_per_cell, size=size)
+
+    result = score_sites(sites=SITES, criteria="population", output_filename="scores")
+
+    columns, rows = np.meshgrid(np.arange(size), np.arange(size))
+    longitudes, latitudes = transform * (columns + 0.5, rows + 0.5)
+    ellipsoid = pyproj.Geod(ellps="WGS84")
+    people = np.broadcast_to(people_per_cell, (size, size))
+    expected = {}
+    for name, site in (("south", SOUTH_SITE), ("north", NORTH_SITE)):
+        _, _, distances = ellipsoid.inv(
+            np.full(people.shape, site.x), np.full(people.shape, site.y), longitudes, latitudes
+        )
+        expected[name] = people[distances <= 2000].sum()
+
+    scores = read_scores(tool_outputs)
+    assert expected["north"] > 2 * expected["south"] > 0
+    assert scores["population_raw"].to_dict() == pytest.approx(expected, rel=0.03), result
+    assert scores["population_score"].to_dict() == {"north": 100, "south": 0}
+
+
+def test_a_failed_overpass_request_does_not_win_on_competition(
+    monkeypatch, tool_outputs, supermarkets
+):
+    failing = fake_osmnx(supermarkets, ConnectionError("Overpass answered 504"))
+    monkeypatch.setitem(sys.modules, "osmnx", failing)
+    # elevation puts the north site second
+    elevations = SimpleNamespace(
+        get=lambda url, **kwargs: SimpleNamespace(
+            status_code=200,
+            json=lambda: {"status": "OK", "results": [{"elevation": 80}, {"elevation": 5}]},
+        )
+    )
+    monkeypatch.setitem(sys.modules, "requests", elevations)
+
+    result = score_sites(
+        sites=SITES,
+        criteria="competition,flood_risk",
+        competition_type="supermarkets",
+        output_filename="scores",
+    )
+
+    assert "competition is left out of every total" in result, result
+    assert "Overpass answered 504" in result
+    scores = read_scores(tool_outputs)
+    assert scores["rank"].to_dict() == {"south": 1, "north": 2}
+    assert scores.loc["south", "competition_raw"] == 2
+    assert pd.isna(scores.loc["north", "competition_raw"])
+    # the viewer reranks by every *_score column
+    assert "competition_score" not in scores.columns
+
+
+def test_no_competitors_at_all_is_a_count_of_zero(monkeypatch, tool_outputs, supermarkets):
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(supermarkets, NO_MATCH))
+
+    result = score_sites(
+        sites=SITES,
+        criteria="competition",
+        competition_type="supermarkets",
+        output_filename="scores",
+    )
+
+    assert "left out" not in result, result
+    scores = read_scores(tool_outputs)
+    assert scores["competition_raw"].to_dict() == {"south": 2, "north": 0}
+    assert scores["rank"].to_dict() == {"south": 2, "north": 1}
+
+
+def test_an_unreadable_overpass_answer_is_not_a_count_of_zero(
+    monkeypatch, tool_outputs, supermarkets
+):
+    unreadable = InsufficientResponseError("'overpass-api.de' responded: 200 OK <html>")
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(supermarkets, unreadable))
+
+    result = score_sites(
+        sites=SITES,
+        criteria="competition",
+        competition_type="supermarkets",
+        output_filename="scores",
+    )
+
+    assert "No site could be ranked" in result, result
+    assert not (tool_outputs / "scores.gpkg").exists()
+
+
+def test_a_missing_elevation_is_not_sea_level(monkeypatch, tool_outputs):
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(NO_MATCH, NO_MATCH))
+    refused = SimpleNamespace(get=lambda url, **kwargs: SimpleNamespace(status_code=429))
+    monkeypatch.setitem(sys.modules, "requests", refused)
+
+    result = score_sites(sites=SITES, criteria="flood_risk", output_filename="scores")
+
+    assert "No site could be ranked" in result, result
+    assert "flood_risk is left out" in result
+
+
+def test_green_space_is_the_share_of_the_kilometre_around_the_site(monkeypatch, tool_outputs):
+    # the park covers everything east of the site, the garden is inside it
+    greens = gpd.GeoDataFrame(
+        {"leisure": ["park", "garden"]},
+        geometry=[
+            box(LON, LAT - 0.2, LON + 0.4, LAT + 0.2),
+            box(LON + 0.001, LAT - 0.002, LON + 0.005, LAT + 0.002),
+        ],
+        crs="EPSG:4326",
+    )
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(greens, NO_MATCH))
+
+    score_sites(sites=SITES, criteria="green_space", output_filename="scores")
+
+    scores = read_scores(tool_outputs)
+    assert scores.loc["south", "green_space_raw"] == pytest.approx(50, abs=0.2)
+    assert scores.loc["north", "green_space_raw"] == 0
+
+
+@pytest.mark.parametrize(
+    ("criteria", "refusal"),
+    [
+        ("flood_risk,parking", "No such criteria: parking"),
+        ("flood_risk,competition", "needs competition_type"),
+    ],
+)
+def test_a_criterion_that_cannot_be_scored_is_refused(
+    monkeypatch, tool_outputs, criteria, refusal
+):
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(NO_MATCH, NO_MATCH))
+    monkeypatch.setitem(sys.modules, "requests", _fake_opentopodata([]))
+
+    assert refusal in score_sites(sites=SITES, criteria=criteria)

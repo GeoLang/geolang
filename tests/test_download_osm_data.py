@@ -3,11 +3,15 @@
 import pathlib
 import sys
 import warnings
+from types import SimpleNamespace
 
 import geopandas as gpd
+import networkx
+import osmnx
 import pandas as pd
+import pyproj
 import pytest
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, MultiPolygon, Point, box
 
 from src.agents.tools.download_osm_data import download_osm_data
 from src.core import utils
@@ -59,6 +63,7 @@ class _RoadsOsmnx:
     def __init__(self, frame):
         self.frame = frame
         self.graph_calls = []
+        self.convert = SimpleNamespace(to_undirected=lambda graph: graph)
 
     def graph_from_polygon(self, polygon, network_type=None):
         self.graph_calls.append((polygon, network_type))
@@ -415,3 +420,44 @@ def test_a_data_type_resolves_to_a_tag_that_can_match_something(
     download_osm_data(data_type=data_type, place_name=f"{LAT},{LON}", output_filename="x")
 
     assert fake.point_calls[0]["tags"] == expected
+
+
+def test_every_geometry_type_is_kept_and_counted(monkeypatch, outputs):
+    grounds = [box(LON + 0.01 * i, LAT, LON + 0.01 * i + 0.005, LAT + 0.005) for i in range(4)]
+    schools = gpd.GeoDataFrame(
+        {"name": ["north", "south", "west", "split site"]},
+        geometry=[grounds[0], grounds[1], Point(LON, LAT), MultiPolygon(grounds[2:])],
+        crs="EPSG:4326",
+    )
+    monkeypatch.setitem(sys.modules, "osmnx", _RecordingOsmnx(schools))
+
+    result = download_osm_data(
+        data_type="schools", place_name=f"{LAT},{LON}", output_filename="schools"
+    )
+
+    assert "Downloaded 4 schools features (2 Polygon, " in result, result
+    assert "1 Point" in result and "1 MultiPolygon" in result
+    assert sorted(_read_output("schools")["name"]) == ["north", "south", "split site", "west"]
+
+
+def test_a_two_way_street_is_counted_and_measured_once(monkeypatch, outputs):
+    junctions = {1: (LON, LAT), 2: (LON + 0.02, LAT), 3: (LON + 0.02, LAT + 0.01)}
+    graph = networkx.MultiDiGraph(crs="epsg:4326")
+    for node, (x, y) in junctions.items():
+        graph.add_node(node, x=x, y=y)
+    graph.add_edge(1, 2, osmid=10, oneway=False, reversed=False)
+    graph.add_edge(2, 1, osmid=10, oneway=False, reversed=True)
+    graph.add_edge(2, 3, osmid=11, oneway=True, reversed=False)
+    monkeypatch.setattr(osmnx, "graph_from_point", lambda *args, **kwargs: graph)
+
+    result = download_osm_data(
+        data_type="roads", place_name=f"{LAT},{LON}", output_filename="roads"
+    )
+
+    ellipsoid = pyproj.Geod(ellps="WGS84")
+    metres = sum(
+        ellipsoid.inv(*junctions[start], *junctions[end])[2] for start, end in ((1, 2), (2, 3))
+    )
+    assert len(_read_output("roads")) == 2
+    assert "Downloaded 2 roads features" in result, result
+    assert f"Total length: {metres / 1000:,.1f} km." in result

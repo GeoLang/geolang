@@ -87,6 +87,7 @@ from src.core.bound_document import (
     current_bound_document,
     document_id_of,
 )
+from src.core.geodesic import geodesic_area_km2
 from src.core.markers import (
     PLAN_MARKER,
     RUN_MARKER,
@@ -1064,12 +1065,8 @@ async def get_stats(
 
         # Area in km² for polygon layers
         area_km2 = None
-        if "Polygon" in geom_type:
-            try:
-                gdf_proj = gdf.to_crs("EPSG:3857")
-                area_km2 = round(float(gdf_proj.geometry.area.sum()) / 1e6, 2)
-            except Exception:
-                pass
+        if "Polygon" in geom_type and gdf.crs:
+            area_km2 = round(gdf.geometry.dropna().map(geodesic_area_km2).sum(), 2)
 
         # Pick the most informative categorical column
         PRIORITY_COLS = [

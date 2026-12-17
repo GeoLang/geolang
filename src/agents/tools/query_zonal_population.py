@@ -1,13 +1,9 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import open_raster_file
 from src.core.layer_files import read_layer_file
-from src.core.utils import (
-    population_raster_path,
-    tool_input_path,
-    tool_input_path_or_none,
-    tool_output_path,
-)
+from src.core.utils import tool_input_path, tool_output_path
+
+from ._population import GHSL_SOURCE, population_inside
 
 
 class QueryZonalPopulationArgs(BaseModel):
@@ -43,8 +39,8 @@ def query_zonal_population(
 ) -> str:
     """
     Grid-based population within a polygon such as an isochrone, from the GHSL
-    GHS-POP raster. Returns the total and a per-feature breakdown. Needs a local
-    GHS-POP GeoTIFF, else it falls back to a WorldPop bounding-box estimate.
+    GHS-POP raster. Returns the total, overlaps counted once, and a per-feature
+    breakdown. Without a raster WorldPop gives the total only.
     Use this when the user asks how many people live within a drive or walk
     time, or wants accurate population catchment for a service area or depot.
     """
@@ -52,7 +48,6 @@ def query_zonal_population(
 
     try:
         import geopandas as gpd
-        import numpy as np
 
         poly_path = tool_input_path("polygon_path", polygon_path)
 
@@ -60,144 +55,49 @@ def query_zonal_population(
         if gdf.crs and gdf.crs.to_epsg() != 4326:
             gdf = gdf.to_crs("EPSG:4326")
 
-        raster_path = tool_input_path_or_none(
-            "ghsl_raster_path", ghsl_raster_path
-        ) or population_raster_path()
-
-        if not raster_path:
-            # Fallback: WorldPop bounding-box API
-            import requests
-
-            total_bbox = gdf.total_bounds  # minx, miny, maxx, maxy
-            west, south, east, north = total_bbox
-
-            url = (
-                "https://api.worldpop.org/v1/services/stats"
-                f"?dataset=wpgpas&year=2020&iso3=GBR"
-                f"&bbox={west:.4f},{south:.4f},{east:.4f},{north:.4f}"
-            )
-            pop_total = None
-            try:
-                resp = requests.get(url, timeout=20)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    if data.get("status") == "success" and "data" in data:
-                        pop_total = data["data"].get("total_population")
-            except Exception:
-                pass
-
-            if pop_total is not None:
-                return (
-                    f"No local GHSL raster found. WorldPop bounding-box estimate for "
-                    f"{place_name}: ~{int(pop_total):,} people (approximate — includes "
-                    f"area outside the polygon). "
-                    f"For precise zonal stats, download GHS-POP from "
-                    f"https://ghsl.jrc.ec.europa.eu/ghs_pop2023.php and save as "
-                    f"ghsl_pop.tif in the project directory."
-                )
-            else:
-                return (
-                    "No local GHSL raster found and WorldPop API returned no data. "
-                    "To get accurate population figures, download the GHS-POP raster "
-                    "(free) from https://ghsl.jrc.ec.europa.eu/ghs_pop2023.php "
-                    "(epoch 2020, 1km resolution) and save as ghsl_pop.tif in the "
-                    "project root or outputs/ directory."
-                )
-
-        # --- Zonal stats using rasterstats ---
-        try:
-            from rasterstats import zonal_stats
-        except ImportError:
-            # Manual rasterio fallback
-            from rasterio.mask import mask as rio_mask
-            from shapely.geometry import mapping
-
-            results = []
-            with open_raster_file(raster_path) as src:
-                # Reproject polygon to raster CRS if needed
-                raster_crs = src.crs
-                gdf_proj = gdf.to_crs(raster_crs) if gdf.crs != raster_crs else gdf
-
-                total_pop = 0.0
-                for idx, row in gdf_proj.iterrows():
-                    geom = [mapping(row.geometry)]
-                    try:
-                        out_image, _ = rio_mask(
-                            src, geom, crop=True, nodata=src.nodata or -9999
-                        )
-                        data = out_image[0].astype(float)
-                        nodata = src.nodata if src.nodata is not None else -9999
-                        data[data == nodata] = np.nan
-                        data[data < 0] = np.nan
-                        cell_pop = float(np.nansum(data))
-                        total_pop += cell_pop
-                        results.append(
-                            {
-                                "geometry": row.geometry,
-                                "minutes": row.get("minutes", idx),
-                                "population": int(round(cell_pop)),
-                            }
-                        )
-                    except Exception:
-                        results.append(
-                            {
-                                "geometry": row.geometry,
-                                "minutes": row.get("minutes", idx),
-                                "population": 0,
-                            }
-                        )
-
-            out_gdf = gpd.GeoDataFrame(results, crs=gdf.crs)
-            if not output_filename:
-                safe = (
-                    place_name.lower()
-                    .replace(" ", "_")
-                    .replace(",", "")[:18]
-                    .strip("_")
-                )
-                output_filename = f"{safe}_zonal_pop"
-            # Strip .gpkg if already present to avoid double extension
-            if output_filename.lower().endswith(".gpkg"):
-                output_filename = output_filename[:-5]
-            output_path = tool_output_path(
-                "output_filename", f"{output_filename}.gpkg"
-            )
-            out_gdf.to_file(output_path, driver="GPKG")
-
-            time_str = ", ".join(
-                f"{r['minutes']}min={r['population']:,}" for r in results
-            )
-            return (
-                f"Population within {place_name} isochrone (GHSL 2020): "
-                f"total {int(round(total_pop)):,} people. "
-                f"Breakdown: {time_str}. "
-                f"Saved to outputs/{output_filename}.gpkg."
-            )
-
-        # rasterstats path
-        stats_list = zonal_stats(
-            gdf,
-            raster_path,
-            stats=["sum"],
-            all_touched=False,
+        raster_path = (
+            tool_input_path("ghsl_raster_path", ghsl_raster_path)
+            if ghsl_raster_path
+            else None
         )
 
-        results = []
-        total_pop = 0.0
-        for i, (row_idx, row) in enumerate(gdf.iterrows()):
-            cell_pop = stats_list[i].get("sum") or 0.0
-            if cell_pop < 0:
-                cell_pop = 0.0
-            total_pop += cell_pop
-            results.append(
-                {
-                    "geometry": row.geometry,
-                    "minutes": row.get("minutes", row_idx),
-                    "population": int(round(cell_pop)),
-                }
+        total, source = population_inside(gdf.union_all(), raster_path)
+        if total is None:
+            return (
+                "No local GHSL raster found and WorldPop API returned no data. "
+                "To get accurate population figures, download the GHS-POP raster "
+                "(free) from https://ghsl.jrc.ec.europa.eu/ghs_pop2023.php "
+                "(epoch 2020, 1km resolution) and save as ghsl_pop.tif in the "
+                "project root or outputs/ directory."
             )
 
-        out_gdf = gpd.GeoDataFrame(results, crs=gdf.crs)
+        if len(gdf) == 1:
+            populations = [total]
+        elif source == GHSL_SOURCE:
+            populations = [
+                population_inside(polygon, raster_path)[0] for polygon in gdf.geometry
+            ]
+        else:
+            # worldpop takes up to 30 seconds per polygon
+            populations = None
+
+        results = gpd.GeoDataFrame(
+            {"minutes": gdf["minutes"] if "minutes" in gdf.columns else gdf.index},
+            geometry=gdf.geometry.values,
+            crs=gdf.crs,
+        )
+        if populations is None:
+            breakdown = "No breakdown by zone, that needs a local GHS-POP raster."
+        else:
+            results["population"] = populations
+            zones = ", ".join(
+                f"{minutes}min={population:,}"
+                for minutes, population in zip(results["minutes"], populations)
+            )
+            breakdown = (
+                f"Breakdown by zone: {zones}. Each zone counts everyone inside it, "
+                "so overlapping zones add up to more than the total."
+            )
 
         if not output_filename:
             safe = place_name.lower().replace(" ", "_").replace(",", "")[:18].strip("_")
@@ -209,13 +109,11 @@ def query_zonal_population(
         output_path = tool_output_path(
             "output_filename", f"{output_filename}.gpkg"
         )
-        out_gdf.to_file(output_path, driver="GPKG")
+        results.to_file(output_path, driver="GPKG")
 
-        time_str = ", ".join(f"{r['minutes']}min={r['population']:,}" for r in results)
         return (
-            f"Population within {place_name} isochrone (GHSL 2020): "
-            f"total {int(round(total_pop)):,} people. "
-            f"Breakdown by zone: {time_str}. "
+            f"Population within {place_name} ({source}): total {total:,} people. "
+            f"{breakdown} "
             f"Saved to outputs/{output_filename}.gpkg."
         )
 

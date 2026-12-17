@@ -14,6 +14,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tool printed the name.
 
 ### Fixed
+- 2026-12-17: wrong answers that came back with no error.
+  - `query_zonal_population` added nested isochrones together, so the people near
+    the centre were counted once per ring, and answered 0 people for a raster that
+    is not in degrees. A named raster that does not exist is now refused.
+  - `score_sites` scored population 50 for every site, and a site whose Overpass
+    request failed got 100 for competition. A criterion with no data at some site
+    is now left out of every total and named in the reply. An unknown criterion is
+    refused. `green_space_raw` is the percentage of the kilometre around the site.
+  - `assess_environmental_risk` gave distances 1.6 times too long at London and
+    green shares over 100%. A part Overpass did not answer for is now empty instead
+    of LOW.
+  - `get_admin_boundary` and `GET /stats` gave 2.6 times the area at London.
+  - `download_osm_data` kept only the most common geometry type, and counted and
+    measured two-way streets twice.
+  - `service_gap` classed ground more than 15 km from the centre as a gap without
+    looking for facilities there, and gave every cell the population of the whole
+    raster cell under it. `population_weight` without a raster is now refused.
+  - `voronoi` gave a point outside the boundary the whole boundary as its cell.
+  - `ptolemy_query` exported 1,000 features and called it the branch. It now
+    fetches all of them, up to 100,000 for `export` and under 10,000 for
+    `query_bbox`, and refuses more than that.
+  - `aggregate_by_region` gave every region the total of all regions with the same
+    name, and changed an unknown `agg_func` to a sum.
 - 2026-11-05: `viewer_control` accepts a `/tiles/` path on the viewer's origin,
   in `url` or `args.url`, so a line from `list_tilesets` runs. A path with a
   backslash, a percent escape, a query, an empty segment or a `.` or `..` segment

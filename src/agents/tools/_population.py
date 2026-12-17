@@ -13,8 +13,8 @@ WORLDPOP_POLL_SECONDS = 30
 WORLDPOP_POLL_INTERVAL_SECONDS = 1.5
 
 
-def population_inside(polygon) -> tuple[int | None, str]:
-    raster_total = ghsl_sum(polygon)
+def population_inside(polygon, raster_path: str | None = None) -> tuple[int | None, str]:
+    raster_total = ghsl_sum(polygon, raster_path or population_raster_path())
     if raster_total is not None:
         return int(round(raster_total)), GHSL_SOURCE
     worldpop_total = worldpop_polygon(polygon)
@@ -23,8 +23,7 @@ def population_inside(polygon) -> tuple[int | None, str]:
     return None, NO_SOURCE
 
 
-def ghsl_sum(polygon) -> float | None:
-    raster_path = population_raster_path()
+def ghsl_sum(polygon, raster_path: str | None) -> float | None:
     if not raster_path:
         return None
     import geopandas as gpd

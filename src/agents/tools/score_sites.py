@@ -1,9 +1,12 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.geodesic import circle_around, percent_covered
 from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_output_path
 
+from ._osm_features import osm_features_inside
 from ._osm_tags import features_matching_tags, merge_tags, tags_for_category
+from ._population import population_inside
 from ._sites import resolve_sites
 
 
@@ -77,6 +80,21 @@ OPENTOPODATA_MAX_LOCATIONS = 100
 
 # every criterion that counts nearby features counts them within this distance
 SITE_RADIUS_M = 1000
+POPULATION_RADIUS_M = 2000
+
+CRITERIA = (
+    "population",
+    "amenities",
+    "transport",
+    "flood_risk",
+    "green_space",
+    "competition",
+)
+
+GREEN_SPACE_TAGS = {
+    "landuse": ["grass", "forest", "meadow"],
+    "leisure": ["park", "garden", "nature_reserve"],
+}
 
 
 def score_sites(
@@ -119,6 +137,17 @@ def score_sites(
         criteria_list = [c.strip().lower() for c in criteria.split(",") if c.strip()]
         if not criteria_list:
             return "No valid criteria provided."
+        unknown_criteria = [c for c in criteria_list if c not in CRITERIA]
+        if unknown_criteria:
+            return (
+                f"No such criteria: {', '.join(unknown_criteria)}. "
+                f"Choose from: {', '.join(CRITERIA)}."
+            )
+        if "competition" in criteria_list and not (competition_type or competitors_path):
+            return (
+                "The competition criterion needs competition_type (an OSM category) "
+                "or competitors_path (your own layer)."
+            )
 
         # Parse weights — strip parentheses and other non-numeric chars
         if weights:
@@ -179,8 +208,10 @@ def score_sites(
                 except Exception:
                     pass
 
+        overpass_failures = []
         for site_index, site in enumerate(site_list):
             lat, lon = site["lat"], site["lon"]
+            site_circle = circle_around(lon, lat, SITE_RADIUS_M)
 
             # Batch all OSM data in a single Overpass query
             osm_features = None
@@ -199,152 +230,123 @@ def score_sites(
                         }
                     )
                 if "green_space" in criteria_list:
-                    tag_groups.append(
-                        {
-                            "landuse": ["grass", "forest", "meadow"],
-                            "leisure": ["park", "garden", "nature_reserve"],
-                        }
-                    )
+                    tag_groups.append(GREEN_SPACE_TAGS)
                 if competition_tags:
                     tag_groups.append(competition_tags)
                 tags = merge_tags(tag_groups)
                 if tags:
                     try:
-                        osm_features = ox.features_from_point(
-                            (lat, lon), tags=tags, dist=SITE_RADIUS_M
+                        osm_features = osm_features_inside(site_circle, tags)
+                    except Exception as error:
+                        overpass_failures.append(
+                            f"Overpass failed for {site['name']}: {error}"
                         )
-                    except Exception:
-                        osm_features = None
 
             for criterion in criteria_list:
-                score = 0.0
-                try:
-                    if criterion == "population":
-                        delta = 0.018
-                        pop_url = (
-                            "https://api.worldpop.org/v1/services/stats"
-                            f"?dataset=wpgpas&year=2020"
-                            f"&bbox={lon - delta:.4f},{lat - delta:.4f},{lon + delta:.4f},{lat + delta:.4f}"
+                score = None
+                if criterion == "population":
+                    score, _ = population_inside(
+                        circle_around(lon, lat, POPULATION_RADIUS_M)
+                    )
+
+                elif criterion == "amenities" and osm_features is not None:
+                    amenity_col = osm_features.get("amenity")
+                    shop_col = osm_features.get("shop")
+                    score = 0
+                    if amenity_col is not None:
+                        score += int(
+                            amenity_col.isin(["cafe", "restaurant", "bar"]).sum()
                         )
-                        try:
-                            pop_resp = requests.get(pop_url, timeout=10)
-                            if pop_resp.status_code == 200:
-                                pop_data = pop_resp.json()
-                                if (
-                                    pop_data.get("status") == "success"
-                                    and "data" in pop_data
-                                ):
-                                    pop_val = pop_data["data"].get("total_population")
-                                    if pop_val is not None:
-                                        score = float(pop_val)
-                        except Exception:
-                            pass
+                    if shop_col is not None:
+                        score += int(shop_col.notna().sum())
 
-                    elif criterion == "amenities" and osm_features is not None:
-                        amenity_col = osm_features.get("amenity")
-                        shop_col = osm_features.get("shop")
-                        count = 0
-                        if amenity_col is not None:
-                            count += int(
-                                amenity_col.isin(["cafe", "restaurant", "bar"]).sum()
-                            )
-                        if shop_col is not None:
-                            count += int(shop_col.notna().sum())
-                        score = float(count)
+                elif criterion == "transport" and osm_features is not None:
+                    score = 0
+                    for col_name, match_vals in [
+                        ("highway", ["bus_stop"]),
+                        ("public_transport", None),
+                        ("railway", ["station", "halt"]),
+                    ]:
+                        col = osm_features.get(col_name)
+                        if col is not None:
+                            if match_vals:
+                                score += int(col.isin(match_vals).sum())
+                            else:
+                                score += int(col.notna().sum())
 
-                    elif criterion == "transport" and osm_features is not None:
-                        count = 0
-                        for col_name, match_vals in [
-                            ("highway", ["bus_stop"]),
-                            ("public_transport", None),
-                            ("railway", ["station", "halt"]),
-                        ]:
-                            col = osm_features.get(col_name)
-                            if col is not None:
-                                if match_vals:
-                                    count += int(col.isin(match_vals).sum())
-                                else:
-                                    count += int(col.notna().sum())
-                        score = float(count)
+                elif criterion == "flood_risk":
+                    score = site_elevations[site_index]
 
-                    elif criterion == "flood_risk":
-                        elevation = site_elevations[site_index]
-                        if elevation is not None:
-                            score = elevation
+                elif criterion == "green_space" and osm_features is not None:
+                    greens = features_matching_tags(osm_features, GREEN_SPACE_TAGS)
+                    score = percent_covered(site_circle, greens.geometry)
 
-                    elif criterion == "green_space" and osm_features is not None:
-                        landuse_col = osm_features.get("landuse")
-                        leisure_col = osm_features.get("leisure")
-                        green_mask = False
-                        if landuse_col is not None:
-                            green_mask = green_mask | landuse_col.isin(
-                                ["grass", "forest", "meadow"]
-                            )
-                        if leisure_col is not None:
-                            green_mask = green_mask | leisure_col.isin(
-                                ["park", "garden", "nature_reserve"]
-                            )
-                        greens = osm_features[green_mask]
-                        if len(greens) > 0:
-                            greens_proj = greens.to_crs("EPSG:3857")
-                            score = float(greens_proj.geometry.area.sum())
+                elif criterion == "competition" and competitor_metric is not None:
+                    site_point = (
+                        gpd.GeoSeries([Point(lon, lat)], crs="EPSG:4326")
+                        .to_crs(competitor_crs)
+                        .iloc[0]
+                    )
+                    near = competitor_metric.geometry.distance(site_point)
+                    score = int((near <= SITE_RADIUS_M).sum())
 
-                    elif criterion == "competition" and competitor_metric is not None:
-                        site_point = (
-                            gpd.GeoSeries([Point(lon, lat)], crs="EPSG:4326")
-                            .to_crs(competitor_crs)
-                            .iloc[0]
-                        )
-                        near = competitor_metric.geometry.distance(site_point)
-                        score = float((near <= SITE_RADIUS_M).sum())
+                elif criterion == "competition" and osm_features is not None:
+                    score = len(features_matching_tags(osm_features, competition_tags))
 
-                    elif (
-                        criterion == "competition"
-                        and competition_tags
-                        and osm_features is not None
-                    ):
-                        score = float(
-                            len(features_matching_tags(osm_features, competition_tags))
-                        )
+                raw_scores[criterion].append(None if score is None else float(score))
 
-                except Exception:
-                    score = 0.0
-                raw_scores[criterion].append(score)
+        # a total is only comparable between sites measured on the same criteria
+        weight_by_criterion = {}
+        missing_notes = []
+        for criterion, weight in zip(criteria_list, weight_vals):
+            sites_without_data = [
+                site["name"]
+                for site, raw in zip(site_list, raw_scores[criterion])
+                if raw is None
+            ]
+            if sites_without_data:
+                missing_notes.append(
+                    f"{criterion} is left out of every total, there is no data for "
+                    f"{', '.join(sites_without_data)}."
+                )
+            else:
+                weight_by_criterion[criterion] = weight
+        missing_notes.extend(overpass_failures)
+
+        total_weight = sum(weight_by_criterion.values())
+        if not total_weight:
+            return "\n".join(
+                [
+                    "No site could be ranked: no weighted criterion has data for every site.",
+                    *missing_notes,
+                ]
+            )
 
         # Normalise scores to 0–100 per criterion
         norm_scores = {}
-        for criterion in criteria_list:
+        for criterion in weight_by_criterion:
             vals = raw_scores[criterion]
             vmin = min(vals)
             vmax = max(vals)
 
             if vmax == vmin:
                 norm_scores[criterion] = [50.0] * len(vals)
+            elif criterion == "competition":
+                # Fewer competitors = better (inverse)
+                norm_scores[criterion] = [
+                    round((1 - (v - vmin) / (vmax - vmin)) * 100, 1) for v in vals
+                ]
             else:
-                # For flood_risk, lower raw value = higher risk = lower score
-                # For competition, fewer competitors = higher score
-                if criterion in ("flood_risk",):
-                    # Higher elevation = better, so normal direction
-                    norm_scores[criterion] = [
-                        round((v - vmin) / (vmax - vmin) * 100, 1) for v in vals
-                    ]
-                elif criterion in ("competition",):
-                    # Fewer competitors = better (inverse)
-                    norm_scores[criterion] = [
-                        round((1 - (v - vmin) / (vmax - vmin)) * 100, 1) for v in vals
-                    ]
-                else:
-                    # More = better (population, amenities, transport, green_space)
-                    norm_scores[criterion] = [
-                        round((v - vmin) / (vmax - vmin) * 100, 1) for v in vals
-                    ]
+                # More = better, higher ground for flood_risk included
+                norm_scores[criterion] = [
+                    round((v - vmin) / (vmax - vmin) * 100, 1) for v in vals
+                ]
 
         # Compute weighted total
         totals = []
-        total_weight = sum(weight_vals)
         for i in range(len(site_list)):
             weighted_sum = sum(
-                norm_scores[c][i] * w for c, w in zip(criteria_list, weight_vals)
+                norm_scores[c][i] * w for c, w in weight_by_criterion.items()
             )
             totals.append(round(weighted_sum / total_weight, 1))
 
@@ -360,10 +362,12 @@ def score_sites(
             }
             if "feature_id" in site:
                 row["feature_id"] = site["feature_id"]
-            for criterion, weight in zip(criteria_list, weight_vals):
-                row[f"{criterion}_raw"] = round(raw_scores[criterion][i], 1)
-                row[f"{criterion}_score"] = norm_scores[criterion][i]
-                row[f"{criterion}_weight"] = weight
+            for criterion in criteria_list:
+                raw = raw_scores[criterion][i]
+                row[f"{criterion}_raw"] = float("nan") if raw is None else round(raw, 1)
+                if criterion in weight_by_criterion:
+                    row[f"{criterion}_score"] = norm_scores[criterion][i]
+                    row[f"{criterion}_weight"] = weight_by_criterion[criterion]
             rows.append(row)
 
         # Rank by total score descending
@@ -388,15 +392,19 @@ def score_sites(
         gdf.to_file(output_path, driver="GPKG")
 
         # Build readable response
-        parts = [f"Site scoring results ({', '.join(criteria_list)}):"]
+        parts = [f"Site scoring results ({', '.join(weight_by_criterion)}):"]
         parts.append("")
         for row in rows:
             line = f"#{row['rank']} {row['name']} — {row['total_score']}/100"
             details = []
-            for c in criteria_list:
+            for c in weight_by_criterion:
                 details.append(f"{c}={row[f'{c}_score']:.0f}")
             line += f" ({', '.join(details)})"
             parts.append(line)
+
+        if missing_notes:
+            parts.append("")
+            parts.extend(missing_notes)
 
         # Centre point
         mid_lon = np.mean([r["lon"] for r in rows])

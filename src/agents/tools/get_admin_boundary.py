@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.geodesic import geodesic_area_km2
 from src.core.place_lookup import first_outlined_hit, geocode, osm_geometry
 from src.core.utils import tool_output_path
 
@@ -76,9 +77,7 @@ def get_admin_boundary(
             crs="EPSG:4326",
         )
 
-        # Compute area
-        gdf_proj = gdf.to_crs("EPSG:3857")
-        area_km2 = round(float(gdf_proj.geometry.area.sum()) / 1e6, 1)
+        area_km2 = round(geodesic_area_km2(outline), 1)
 
         gdf.to_file(output_path, driver="GPKG")
 

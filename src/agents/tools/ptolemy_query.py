@@ -10,6 +10,12 @@ from typing import Optional
 from src.core.utils import tool_output_path
 
 
+# ptolemy returns at most this many features per request, with no sign of the rest
+PTOLEMY_PAGE_FEATURES = 10_000
+EXPORT_MAXIMUM_FEATURES = 100_000
+MORE_FEATURES_NOTE = "The limit was reached and there are more features, so this is a part. "
+
+
 class PtolemyQueryArgs(BaseModel):
     action: str = Field(
         ...,
@@ -27,7 +33,9 @@ class PtolemyQueryArgs(BaseModel):
     min_lat: Optional[float] = None
     max_lon: Optional[float] = None
     max_lat: Optional[float] = None
-    limit: int = Field(1000, description="Most features to fetch.")
+    limit: Optional[int] = Field(
+        None, ge=1, description="Most features to fetch, all if omitted."
+    )
     output_filename: Optional[str] = Field(
         None, description="Output name, no extension."
     )
@@ -41,7 +49,7 @@ def ptolemy_query(
     min_lat: float = None,
     max_lon: float = None,
     max_lat: float = None,
-    limit: int = 1000,
+    limit: int = None,
     output_filename: str = None,
 ) -> str:
     """
@@ -100,17 +108,32 @@ def ptolemy_query(
                 return "ERROR: export requires branch_id."
             import geopandas as gpd
 
-            resp = requests.get(
-                f"{api}/branches/{branch_id}/export/geojson",
-                params={"limit": limit},
-                headers=headers,
-                timeout=60,
-            )
-            resp.raise_for_status()
-            fc = resp.json()
-            features = fc.get("features", [])
+            most = min(limit or EXPORT_MAXIMUM_FEATURES, EXPORT_MAXIMUM_FEATURES)
+            features = []
+            # one more than asked for shows whether the branch has more
+            while len(features) <= most:
+                page_size = min(PTOLEMY_PAGE_FEATURES, most + 1 - len(features))
+                resp = requests.get(
+                    f"{api}/branches/{branch_id}/export/geojson",
+                    params={"limit": page_size, "offset": len(features)},
+                    headers=headers,
+                    timeout=60,
+                )
+                resp.raise_for_status()
+                page = resp.json()["features"]
+                features.extend(page)
+                if len(page) < page_size:
+                    break
             if not features:
                 return f"Branch {branch_id} has no features."
+            has_more = len(features) > most
+            if has_more and (limit is None or limit > EXPORT_MAXIMUM_FEATURES):
+                return (
+                    f"ERROR: branch {branch_id} has more than the "
+                    f"{EXPORT_MAXIMUM_FEATURES:,} features one export can hold. "
+                    "Fetch part of it with query_bbox, or pass a smaller limit."
+                )
+            features = features[:most]
             # from_features drops each feature's top-level id
             for feature in features:
                 feature["properties"] = {
@@ -127,6 +150,7 @@ def ptolemy_query(
             return (
                 f"Exported {len(gdf)} features from Ptolemy branch {branch_id} "
                 f"to outputs/{name}.gpkg. "
+                f"{MORE_FEATURES_NOTE if has_more else ''}"
                 f"Center: lon={(bounds[0] + bounds[2]) / 2:.4f}, "
                 f"lat={(bounds[1] + bounds[3]) / 2:.4f}"
             )
@@ -146,7 +170,11 @@ def ptolemy_query(
                     "min_y": min_lat,
                     "max_x": max_lon,
                     "max_y": max_lat,
-                    "limit": limit,
+                    # one more than asked for shows whether the box holds more
+                    "limit": min(
+                        limit + 1 if limit else PTOLEMY_PAGE_FEATURES,
+                        PTOLEMY_PAGE_FEATURES,
+                    ),
                 },
                 headers=headers,
                 timeout=60,
@@ -155,6 +183,14 @@ def ptolemy_query(
             feats = resp.json()
             if not feats:
                 return "No features found in that bounding box."
+            has_more = limit is not None and len(feats) > limit
+            if len(feats) == PTOLEMY_PAGE_FEATURES and not has_more:
+                return (
+                    f"ERROR: that bounding box holds {PTOLEMY_PAGE_FEATURES:,} or more "
+                    "features, the most one request returns. Ask for a smaller box or "
+                    "a smaller limit."
+                )
+            feats = feats[:limit]
             records = []
             for f in feats:
                 props = dict(f.get("properties") or {})
@@ -170,7 +206,8 @@ def ptolemy_query(
             return (
                 f"Fetched {len(gdf)} features from Ptolemy branch {branch_id} "
                 f"in bbox ({min_lon},{min_lat},{max_lon},{max_lat}), "
-                f"saved to outputs/{name}.gpkg."
+                f"saved to outputs/{name}.gpkg. "
+                f"{MORE_FEATURES_NOTE if has_more else ''}"
             )
 
         return (

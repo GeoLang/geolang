@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_output_path
 
@@ -26,10 +26,7 @@ class AggregateByRegionArgs(BaseModel):
             "'population,income'. Feature count per region if omitted."
         ),
     )
-    agg_func: str = Field(
-        "sum",
-        description="'sum', 'mean', 'count', 'max', or 'min'.",
-    )
+    agg_func: Literal["sum", "mean", "count", "max", "min"] = "sum"
     region_label_col: Optional[str] = Field(
         None,
         description=(
@@ -85,6 +82,12 @@ def aggregate_by_region(
         if gdf_feat.crs != gdf_reg.crs:
             gdf_feat = gdf_feat.to_crs(gdf_reg.crs)
 
+        if region_label_col and region_label_col not in gdf_reg.columns:
+            return (
+                f"regions_path has no column '{region_label_col}'. "
+                f"It carries: {', '.join(c for c in gdf_reg.columns if c != 'geometry')}."
+            )
+
         # Auto-detect region label column
         if not region_label_col:
             for candidate in (
@@ -116,13 +119,9 @@ def aggregate_by_region(
         # Spatial join: tag each feature with its region
         joined = gpd.sjoin(
             gdf_feat_join,
-            gdf_reg[["geometry"] + ([region_label_col] if region_label_col else [])],
+            gdf_reg[["geometry"]],
             how="inner",
             predicate="within",
-        )
-        joined = joined.drop(
-            columns=[c for c in joined.columns if c.startswith("index_")],
-            errors="ignore",
         )
 
         if joined.empty:
@@ -131,63 +130,28 @@ def aggregate_by_region(
                 f"Check that both layers overlap geographically."
             )
 
-        agg_func = agg_func.lower().strip()
-        if agg_func not in ("sum", "mean", "count", "max", "min"):
-            agg_func = "sum"
-
+        # sjoin puts the row index of the matched region in this column
+        features_by_region = joined.groupby("index_right")
+        feature_counts = features_by_region.size().to_frame("feature_count")
         if agg_func == "count" or not agg_columns:
-            # Count features per region
-            counts = (
-                joined.groupby(region_label_col)
-                .size()
-                .reset_index(name="feature_count")
-                if region_label_col
-                else None
-            )
-            result_cols = (
-                {"feature_count": counts["feature_count"].values}
-                if counts is not None
-                else {}
-            )
-            group_keys = counts[region_label_col].values if counts is not None else []
+            aggregates = feature_counts
         else:
             cols = [
                 c.strip()
                 for c in agg_columns.split(",")
-                if c.strip() and c.strip() in joined.columns
+                if c.strip() and c.strip() in gdf_feat.columns
             ]
             if not cols:
-                available = [c for c in joined.columns if c not in ("geometry",)]
+                available = [c for c in gdf_feat.columns if c != "geometry"]
                 return (
                     f"None of the requested columns ({agg_columns}) found in features layer. "
                     f"Available columns: {', '.join(available[:15])}"
                 )
+            aggregates = features_by_region[cols].agg(agg_func).join(feature_counts)
 
-            agg_dict = {c: agg_func for c in cols}
-            # Also always include count
-            agg_dict["__count__"] = (
-                "geometry" if "geometry" in joined.columns else cols[0],
-                "count",
-            )
-
-            if region_label_col:
-                agg = joined.groupby(region_label_col)[cols].agg(agg_func)
-                count_series = (
-                    joined.groupby(region_label_col).size().rename("feature_count")
-                )
-                agg = agg.join(count_series).reset_index()
-                group_keys = agg[region_label_col].values
-                result_cols = {c: agg[c].values for c in cols}
-                result_cols["feature_count"] = agg["feature_count"].values
-            else:
-                return "Could not identify a region label column — specify region_label_col."
-
-        # Merge aggregated values back onto region geometries
-        out_gdf = gdf_reg.copy()
-        if region_label_col and len(group_keys):
-            merge_df = pd.DataFrame(result_cols)
-            merge_df[region_label_col] = group_keys
-            out_gdf = out_gdf.merge(merge_df, on=region_label_col, how="left")
+        out_gdf = gdf_reg.merge(
+            aggregates, left_index=True, right_index=True, how="left"
+        )
 
         # Sanitise column names
         out_gdf.columns = [
