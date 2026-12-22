@@ -1,6 +1,10 @@
 from itertools import pairwise
 
-from src.core.osm_extract import features_in_extract
+from src.core.osm_extract import (
+    OSM_DATE_COLUMN,
+    extract_coverage,
+    features_in_extract,
+)
 
 NO_MATCH_MESSAGE = "No matching features"
 
@@ -35,6 +39,15 @@ def osm_features_around(areas: list, tags: dict):
         [osm_features_inside(polygon, tags) for polygon in _joined_boxes(areas)]
     )
     return features[~features.index.duplicated()]
+
+
+def osm_date_around(areas: list, tags: dict) -> str | None:
+    coverages = [extract_coverage(polygon, tags) for polygon in _joined_boxes(areas)]
+    if any(coverage is None for coverage in coverages):
+        return None
+    # the column is empty when the header of the osm file has no date
+    date = coverages[0].get(OSM_DATE_COLUMN)
+    return date if isinstance(date, str) else None
 
 
 def _joined_boxes(areas: list) -> list:

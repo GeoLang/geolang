@@ -10,6 +10,7 @@ from src.core.layer_files import read_layer_file
 OSM_EXTRACT_DIRECTORY_NAME = "osm"
 OSM_EXTRACT_NAME = "region.gpkg"
 COVERAGE_LAYER = "coverage"
+OSM_DATE_COLUMN = "osm_date"
 
 # building is left out, it is most of a city's extract
 TAG_KEYS = (
@@ -39,16 +40,21 @@ def osm_extract_path() -> str:
     )
 
 
-def features_in_extract(polygon, tags: dict):
-    import pandas as pd
-
+def extract_coverage(polygon, tags: dict):
     path = osm_extract_path()
     if not os.path.exists(path) or not set(tags) <= set(TAG_KEYS):
         return None
-    coverage = read_layer_file(path, layer=COVERAGE_LAYER)
-    if not coverage.geometry.iloc[0].covers(polygon):
+    coverage = read_layer_file(path, layer=COVERAGE_LAYER).iloc[0]
+    return coverage if coverage.geometry.covers(polygon) else None
+
+
+def features_in_extract(polygon, tags: dict):
+    import pandas as pd
+
+    if extract_coverage(polygon, tags) is None:
         return None
 
+    path = osm_extract_path()
     features = pd.concat(
         [
             read_layer_file(
@@ -78,11 +84,28 @@ def _where_tagged(tags: dict) -> str:
     return " OR ".join(conditions)
 
 
-def build_osm_extract(pbf: Path, destination: Path) -> None:
+def _osm_date(osm_file: Path) -> str | None:
+    import osmium
+
+    with osmium.io.Reader(str(osm_file)) as reader:
+        # osmium gives an empty string for a header without the field
+        timestamp = reader.header().get("osmosis_replication_timestamp")
+    return timestamp.split("T")[0] or None
+
+
+def write_coverage(osm_file: Path, extract: Path) -> None:
     import geopandas as gpd
     import pyogrio
     from shapely.geometry import box
 
+    # gdal takes the bounds of an osm file from its header, not from its features
+    bounds = pyogrio.read_info(osm_file, layer=FEATURE_LAYERS[0])["total_bounds"]
+    gpd.GeoDataFrame(
+        {OSM_DATE_COLUMN: [_osm_date(osm_file)]}, geometry=[box(*bounds)], crs="EPSG:4326"
+    ).to_file(extract, layer=COVERAGE_LAYER, driver="GPKG")
+
+
+def build_osm_extract(pbf: Path, destination: Path) -> None:
     layer_settings = f"osm_id=yes\nattributes=name,{','.join(TAG_KEYS)}\n"
     settings = f"closed_ways_are_polygons={CLOSED_WAYS_THAT_ARE_AREAS}\n" + "".join(
         f"[{layer}]\n{layer_settings}" for layer in FEATURE_LAYERS
@@ -107,11 +130,7 @@ def build_osm_extract(pbf: Path, destination: Path) -> None:
         # ogr2ogr exits 0 after a failed spill, and the features are then missing
         if conversion.returncode or "ERROR" in conversion.stderr:
             raise RuntimeError(f"ogr2ogr could not read {pbf}: {conversion.stderr}")
-        # gdal takes the bounds of an osm file from its header, not from its features
-        bounds = pyogrio.read_info(pbf, layer=FEATURE_LAYERS[0])["total_bounds"]
-        gpd.GeoDataFrame(geometry=[box(*bounds)], crs="EPSG:4326").to_file(
-            unfinished, layer=COVERAGE_LAYER, driver="GPKG"
-        )
+        write_coverage(pbf, unfinished)
         unfinished.replace(destination)
 
 

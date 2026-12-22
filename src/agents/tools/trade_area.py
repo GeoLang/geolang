@@ -4,7 +4,7 @@ from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_input_path_or_none, tool_output_path
 
 from ._isochrones import isochrone_polygons
-from ._osm_features import osm_features_around
+from ._osm_features import osm_date_around, osm_features_around
 from ._osm_tags import (
     OSM_TAG_MAP,
     features_matching_tags,
@@ -267,12 +267,13 @@ def trade_area(
         + ([competitor_tags] if competitor_tags else [])
     )
     osm_features = None
+    osm_date = None
     overpass_note = ""
     if query_tags:
+        band_areas = [band["geometry"] for _, band in bands]
         try:
-            osm_features = osm_features_around(
-                [band["geometry"] for _, band in bands], query_tags
-            )
+            osm_features = osm_features_around(band_areas, query_tags)
+            osm_date = osm_date_around(band_areas, query_tags)
         except Exception as error:
             overpass_note = (
                 f" Overpass failed ({error}), so the counts taken from OSM are empty."
@@ -315,6 +316,12 @@ def trade_area(
         }
         if "feature_id" in site:
             row["feature_id"] = site["feature_id"]
+        if competitor_tags:
+            row["competition_type"] = competitors
+        elif competitors:
+            row["competitors_path"] = competitors
+        if osm_date:
+            row["osm_date"] = osm_date
         for category in anchor_categories:
             row[f"anchor_{category}"] = _count_intersecting(
                 anchor_subsets.get(category), polygon

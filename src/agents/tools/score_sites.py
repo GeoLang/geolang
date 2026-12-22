@@ -5,7 +5,7 @@ from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_output_path
 
 from ._isochrones import isochrone_polygons
-from ._osm_features import osm_features_around
+from ._osm_features import osm_date_around, osm_features_around
 from ._osm_tags import features_matching_tags, merge_tags, tags_for_category
 from ._population import population_inside
 from ._sites import resolve_sites
@@ -262,10 +262,13 @@ def score_sites(
         tag_groups.append(competition_tags)
 
     all_osm_features = None
+    osm_date = None
     overpass_failures = []
     if tag_groups:
         try:
-            all_osm_features = osm_features_around(site_areas, merge_tags(tag_groups))
+            osm_tags = merge_tags(tag_groups)
+            all_osm_features = osm_features_around(site_areas, osm_tags)
+            osm_date = osm_date_around(site_areas, osm_tags)
         except Exception as error:
             overpass_failures.append(f"Overpass failed: {error}")
 
@@ -381,6 +384,8 @@ def score_sites(
                 row["competition_type"] = competition_type
             else:
                 row["competitors_path"] = competitors_path
+        if osm_date:
+            row["osm_date"] = osm_date
         for criterion in criteria_list:
             raw = raw_scores[criterion][i]
             row[f"{criterion}_raw"] = float("nan") if raw is None else round(raw, 1)

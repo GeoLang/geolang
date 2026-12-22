@@ -346,6 +346,8 @@ def test_trade_area_counts_a_competitor_layer_without_asking_overpass(
     assert osmnx.polygon_calls == []
 
     rows = _read_output("rival_bands").set_index("site")
+    assert set(rows["competitors_path"]) == {rivals_layer}
+    assert "competition_type" not in rows.columns
     assert rows.loc["town centre", "competitors"] == 2
     assert rows.loc["north depot", "competitors"] == 1
 

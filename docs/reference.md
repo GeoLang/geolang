@@ -223,7 +223,7 @@ A tool argument that names a file is a filename, not a path. It is looked up in 
 
 ### OSM extract
 
-`trade_area`, `score_sites`, `service_gap` and `assess_environmental_risk` read OSM features from `TOOL_EXEC_DIR/osm/region.gpkg` when it covers the area asked for. Everywhere else, for `building` tags and for a tag key the file does not have, they ask Overpass. `python -m src.core.osm_extract region.osm.pbf` writes the file with `ogr2ogr`, and does nothing when it is newer than the extract. With an executor configured, the executor is the process that needs the directory, read-only.
+`trade_area`, `score_sites`, `service_gap` and `assess_environmental_risk` read OSM features from `TOOL_EXEC_DIR/osm/region.gpkg` when it covers the area asked for. Everywhere else, for `building` tags and for a tag key the file does not have, they ask Overpass. `python -m src.core.osm_extract region.osm.pbf` writes the file with `ogr2ogr`, and does nothing when it is newer than the extract. It takes the date of the data from the header of the extract, and `trade_area` and `score_sites` write it to an `osm_date` column when they counted in the file. A `region.gpkg` from before 2026-12-22 has no date, delete it to have it written again. With an executor configured, the executor is the process that needs the directory, read-only.
 
 A query that Overpass answers with 502, at capacity, is sent again after 5, 10, 20 and 40 seconds.
 

@@ -26,7 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   single road. Ten Toronto areas of 10 minutes were 1.7 times Valhalla's and are 1.4 times.
   Walking and cycling areas are still widened.
 - 2026-12-22: `score_sites` writes `population_source` when it measured population, and
-  `competition_type` or `competitors_path` when it counted competitors.
+  `competition_type` or `competitors_path` when it counted competitors. `trade_area` writes
+  the competitor columns too.
+- 2026-12-22: `trade_area` and `score_sites` write `osm_date`, the date of the local OSM
+  extract, when they counted in it. `osmium` reads the date from the header of the extract.
 - 2026-12-22: the `score_sites` and `trade_area` descriptions say that an order of importance
   needs weights, and that population needs no census layer.
 - 2026-12-22: `trade_area` and `score_sites` write the names of the sites they left out to a
