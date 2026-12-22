@@ -113,9 +113,10 @@ def run_tool(
     result = str(response.json().get("result") or "")
     if not result:
         return False, "empty result", seconds
-    if is_tool_failure(result):
-        return False, result, seconds
-    return True, result, seconds
+    if sample.expected_failure is None:
+        return not is_tool_failure(result), result, seconds
+    failed_as_expected = is_tool_failure(result) and sample.expected_failure in result
+    return failed_as_expected, result, seconds
 
 
 def output_names(result: str) -> list[str]:

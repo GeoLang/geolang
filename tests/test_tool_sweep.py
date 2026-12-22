@@ -159,6 +159,28 @@ def test_the_sweeps_approve_step_reaches_the_route(staged_layers):
     assert "never planned" in approve_manifest(client, SWEEP_MANIFEST_TOML)
 
 
+@pytest.mark.parametrize("name", ["query_elements", "asset_readings"])
+@pytest.mark.parametrize(
+    ("answer", "passes"),
+    [
+        ("ERROR: a service answered: {expected}", True),
+        ("ERROR: agora is unreachable: name resolution", False),
+        ("an answer that is no failure", False),
+    ],
+)
+def test_a_sample_with_an_expected_failure_passes_only_on_it(name, answer, passes):
+    sample = SWEEP_ARGUMENTS[name]
+    result = answer.format(expected=sample.expected_failure)
+    service = httpx.Client(
+        base_url="http://geolang",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"result": result})
+        ),
+    )
+
+    assert run_tool(service, name, sample)[0] is passes
+
+
 def test_output_names_reads_only_what_a_tool_says_it_wrote():
     result = (
         "Clipped 3 features. Saved to outputs/sweep_clip.gpkg. "

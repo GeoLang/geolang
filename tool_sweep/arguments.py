@@ -28,6 +28,9 @@ is the call the approve button makes.
 platform image has. They are offline, so the per-push suite runs them wherever
 QGIS starts and skips them where it does not.
 
+`expected_failure` is text the tool's failure must contain, for a tool the stack
+has no data for. Any other answer, a success included, fails the sweep.
+
 `crashes_executor` marks a tool that takes the process down with it. Nothing is
 marked today: the QGIS four each built their own QgsApplication, and whichever
 ran second segfaulted, until they moved to one session per process. The nightly
@@ -136,6 +139,7 @@ class ToolSample:
     crashes_executor: bool = False
     after: str | None = None
     needs_approval: bool = False
+    expected_failure: str | None = None
 
 
 SWEEP_ARGUMENTS: dict[str, ToolSample] = {
@@ -264,10 +268,14 @@ SWEEP_ARGUMENTS: dict[str, ToolSample] = {
     ),
     "list_tilesets": ToolSample(args={"category": "terrain"}),
     "query_elements": ToolSample(
-        args={"asset_id": SWEEP_MISSING_ASSET_ID, "action": "properties"}
+        args={"asset_id": SWEEP_MISSING_ASSET_ID, "action": "properties"},
+        expected_failure=f"no asset {SWEEP_MISSING_ASSET_ID}",
     ),
     "ptolemy_query": ToolSample(args={"action": "list_datasets"}),
-    "asset_readings": ToolSample(args={"document_id": SWEEP_DOCUMENT_ID}),
+    "asset_readings": ToolSample(
+        args={"document_id": SWEEP_DOCUMENT_ID},
+        expected_failure="no such document",
+    ),
     "list_workflow_operations": ToolSample(),
     "plan_workflow": ToolSample(args={"manifest_toml": SWEEP_MANIFEST_TOML}),
     "run_workflow": ToolSample(
