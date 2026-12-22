@@ -283,6 +283,12 @@ def test_score_sites_takes_the_uploaded_layer():
     assert not res.calls("geocode_place"), "the uploaded layer was geocoded again"
 
 
+def test_a_trip_by_bus_uses_the_timetable():
+    res = run_prompt("How do I get from Place d'Armes to Saint-Roman in Monaco by bus?")
+    assert res.calls("plan_transit_trip"), f"called {[n for n, _ in res.tool_calls]}"
+    assert not res.calls("compute_route")
+
+
 def viewer_request() -> dict:
     snapshot = json.loads((VIEWER_FIXTURES / "snapshot.json").read_text())
     catalogue = json.loads((VIEWER_FIXTURES / "catalogue.json").read_text())

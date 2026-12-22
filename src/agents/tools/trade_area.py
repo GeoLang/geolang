@@ -147,9 +147,7 @@ def trade_area(
     """
     Trade areas around candidate sites: one travel-time catchment per site
     carrying the population, the competitor count and an anchor count for each
-    traffic generator inside it, plus figures from a census layer. Use this for
-    how many people and competitors fall within N minutes of each site, rather
-    than chaining isochrones, population and OSM downloads per site.
+    traffic generator inside it, plus figures from a census layer.
     """
 
     import geopandas as gpd

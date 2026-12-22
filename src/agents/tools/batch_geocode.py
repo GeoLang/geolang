@@ -43,10 +43,8 @@ def batch_geocode(
     output_filename: str = None,
 ) -> str:
     """
-    Geocode a list of addresses or place names and save them as a point GPKG,
-    ready to map or to feed a spatial tool. Takes either a semicolon-separated
-    list or a CSV. Geocodes through the platform geocoder, 100 addresses per
-    request.
+    Geocode a list of addresses or place names and save them as a point GPKG.
+    Takes either a semicolon-separated list or a CSV.
     """
 
     import geopandas as gpd

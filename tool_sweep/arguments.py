@@ -309,6 +309,13 @@ SWEEP_ARGUMENTS: dict[str, ToolSample] = {
         },
         external=True,
     ),
+    "plan_transit_trip": ToolSample(
+        args={
+            "origin": "Monaco",
+            "destination": "Monte Carlo",
+            "output_filename": "sweep_transit",
+        },
+    ),
     "calculate_isochrones": ToolSample(
         args={
             "place_name": SWEEP_PLACE,

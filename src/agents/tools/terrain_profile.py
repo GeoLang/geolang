@@ -35,7 +35,7 @@ def terrain_profile(
     """
     Elevation cross-section between two locations, sampled from the SRTM 90m
     grid along the straight line between them and plotted as an area chart.
-    Returns a PNG chart. Call emit_ui_spec after with ui_type='image'.
+    Call emit_ui_spec after with ui_type='image'.
     """
     import re
 

@@ -34,11 +34,8 @@ def compute_route(
     output_filename: str = None,
 ) -> str:
     """
-    Route between two locations, over the platform's itinera engine where the
-    loaded OSM extract covers them and public Valhalla otherwise. Returns travel
-    time, distance and a turn-by-turn summary, and saves the route as a GPKG
-    linestring. Use this for directions, travel time between places, route
-    comparison, or the best path.
+    Drive, walk or cycle route between two locations, with time, distance and
+    directions, saved as a layer. For public transport use plan_transit_trip.
     """
     import os
 

@@ -26,6 +26,7 @@ TOOL_PROGRESS = {
     "query_zonal_population": lambda a: f"Computing zonal population for {a.get('place_name', 'location')}…",
     "assess_environmental_risk": lambda a: f"Assessing environmental risk for {a.get('place_name', 'location')}…",
     "compute_route": lambda a: f"Computing {a.get('travel_mode', 'driving')} route from {a.get('origin', '')} to {a.get('destination', '')}…",
+    "plan_transit_trip": lambda a: f"Planning a public transit trip from {a.get('origin', '')} to {a.get('destination', '')}…",
     "score_sites": lambda a: "Scoring and ranking sites…",
     "spatial_join": lambda a: f"Joining {a.get('points_path','').split('/')[-1]} with {a.get('polygons_path','').split('/')[-1]}…",
     "batch_geocode": lambda a: "Geocoding addresses…",
