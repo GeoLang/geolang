@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Security
 - 2026-12-17: a viewer command, map, plan or run report is taken only from the
   result of the tool that writes it. A site or layer name with a `__VIEWER_CMD__`
