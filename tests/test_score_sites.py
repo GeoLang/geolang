@@ -226,3 +226,72 @@ def test_one_overpass_query_covers_every_nearby_site(
     assert east.contains(SOUTH_SITE)
     assert east.contains(NORTH_SITE)
     assert east.area < 0.6 * east.envelope.area
+
+
+def fake_itinera(reach_degrees):
+    asked = []
+
+    def get(url, params, timeout):
+        asked.append((url, params["max_seconds"], params["profile"]))
+        south, north = params["lat"] - reach_degrees, params["lat"] + reach_degrees
+        west, east = params["lon"] - reach_degrees, params["lon"] + reach_degrees
+        answer = {
+            "reachable_nodes": 40 if reach_degrees else 1,
+            "boundary": [[south, west], [south, east], [north, east], [north, west]],
+        }
+        return SimpleNamespace(ok=True, json=lambda: answer)
+
+    return SimpleNamespace(asked=asked, get=get)
+
+
+def test_a_travel_time_replaces_both_distances(monkeypatch, tool_outputs, tmp_path):
+    itinera = fake_itinera(reach_degrees=0.022)
+    monkeypatch.setenv("ITINERA_URL", "http://itinera.test")
+    monkeypatch.setitem(sys.modules, "requests", itinera)
+    # 1.7 km and 5 km from the south site
+    cafes = gpd.GeoDataFrame(
+        {"amenity": ["cafe", "cafe"]},
+        geometry=[Point(LON, LAT - 0.015), Point(LON, LAT - 0.045)],
+        crs="EPSG:4326",
+    )
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(cafes))
+    _write_pop_raster(tmp_path / "ghsl_pop.tif", value=10.0, size=200)
+    request = {
+        "sites": SITES,
+        "criteria": "population,competition",
+        "weights": "2,1",
+        "competition_type": "cafes",
+        "output_filename": "scores",
+    }
+
+    score_sites(**request)
+    by_distance = read_scores(tool_outputs)
+    assert itinera.asked == []
+    assert by_distance["competition_raw"].to_dict() == {"south": 0, "north": 0}
+    assert "minutes" not in by_distance.columns
+
+    result = score_sites(**request, minutes=10)
+    by_drive = read_scores(tool_outputs)
+    assert itinera.asked == [("http://itinera.test/isochrone", 600, "car")] * 2
+    assert by_drive["competition_raw"].to_dict() == {"south": 1, "north": 0}
+    for site in ("south", "north"):
+        people_by_distance = by_distance.loc[site, "population_raw"]
+        assert by_drive.loc[site, "population_raw"] > 1.15 * people_by_distance > 0
+    assert set(by_drive["minutes"]) == {10}
+    assert set(by_drive["mode"]) == {"driving"}
+    assert "Weights: population 2, competition 1" in result
+    assert "10 minute driving area" in result
+    south_people = f"population {by_drive.loc['south', 'population_raw']:,.0f} "
+    assert south_people in result
+
+
+def test_a_site_with_no_travel_area_stops_the_ranking(monkeypatch, tool_outputs):
+    monkeypatch.setenv("ITINERA_URL", "http://itinera.test")
+    monkeypatch.setitem(sys.modules, "requests", fake_itinera(reach_degrees=0))
+
+    result = score_sites(
+        sites=SITES, criteria="population", minutes=10, output_filename="scores"
+    )
+
+    assert "No 10 minute driving area came back" in result
+    assert not (tool_outputs / "scores.gpkg").exists()

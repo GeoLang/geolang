@@ -87,6 +87,7 @@ PERSONA = (
     "Pass sites as a semicolon-separated string of place names (e.g. 'Shoreditch London; Camden London; Brixton London'). "
     "Criteria are comma-separated: population, amenities, transport, flood_risk, green_space, competition. "
     "Include weights if the user prioritises certain factors. "
+    "When the user gives a travel time ('within a 10 minute drive'), pass it as minutes with travel_mode. "
     "For competition analysis, set competition_type to the relevant OSM category (e.g. 'cafes'), "
     "or competitors_path when the user has their own competitor layer. "
     "When the sites themselves are an uploaded or exported layer rather than names, pass sites_path "

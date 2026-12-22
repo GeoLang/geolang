@@ -235,7 +235,7 @@ The tool categories are:
 
 **Vector analysis**: `buffer_clip_dissolve`, `clip_layer`, `spatial_join`, `aggregate_by_region`, `cluster_points`, `spatial_autocorrelation` (Moran's I, LISA and Getis-Ord Gi* of a column, computed by geodukt), `regression` (OLS or geographically weighted regression of a column on others, computed by geodukt), `voronoi`, `find_nearest`, `compare_layers`.
 
-**Routing and accessibility**: `compute_route` (itinera where its extract covers both ends, public Valhalla otherwise), `plan_transit_trip` (up to three trips by public transit from the GTFS feeds loaded in itinera, with no other source), `calculate_isochrones` and `trade_area` (itinera where its extract covers the point, public Valhalla or a downloaded walk/cycle network otherwise; `trade_area` is one travel-time catchment per candidate site, with the population, competitors, anchors and census figures inside it), `service_gap`, `score_sites`.
+**Routing and accessibility**: `compute_route` (itinera where its extract covers both ends, public Valhalla otherwise), `plan_transit_trip` (up to three trips by public transit from the GTFS feeds loaded in itinera, with no other source), `calculate_isochrones` and `trade_area` (itinera where its extract covers the point, public Valhalla or a downloaded walk/cycle network otherwise; `trade_area` is one travel-time catchment per candidate site, with the population, competitors, anchors and census figures inside it), `service_gap`, `score_sites` (weighted criteria measured inside a travel time, or within 2 km for population and 1 km for the rest).
 
 **Terrain and raster**: `terrain_profile`, `query_zonal_population`, `assess_environmental_risk`, `generate_heatmap`.
 

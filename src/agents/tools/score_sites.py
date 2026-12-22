@@ -4,10 +4,12 @@ from src.core.geodesic import circle_around, percent_covered
 from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_output_path
 
+from ._isochrones import isochrone_polygons
 from ._osm_features import osm_features_around
 from ._osm_tags import features_matching_tags, merge_tags, tags_for_category
 from ._population import population_inside
 from ._sites import resolve_sites
+from ._travel_modes import TravelMode
 
 
 class ScoreSitesArgs(BaseModel):
@@ -38,22 +40,27 @@ class ScoreSitesArgs(BaseModel):
     criteria: str = Field(
         "population,amenities,transport,flood_risk,green_space",
         description=(
-            "Comma-separated criteria:\n"
-            "  population   population within 2km (GHSL/WorldPop)\n"
-            "  amenities    shops, cafes, restaurants within 1km\n"
-            "  transport    bus stops and transit stations within 1km\n"
-            "  flood_risk   elevation-based, lower elevation scores lower\n"
-            "  green_space  green space share within 1km\n"
-            "  competition  competing businesses, fewer scores higher"
+            "Comma-separated, measured inside the travel time when minutes is given, "
+            "else within the distance shown: population (2km), amenities (1km), "
+            "transport (stops, 1km), green_space (share, 1km), "
+            "competition (1km, fewer scores higher), flood_risk (site elevation)"
         ),
     )
     weights: Optional[str] = Field(
         None,
         description=(
-            "Comma-separated weights in criteria order, e.g. '3,2,2,1,1'. Equal "
-            "weights if omitted."
+            "Comma-separated, in criteria order, equal if omitted. For an order of "
+            "importance count down to 1, e.g. '3,2,1'."
         ),
     )
+    minutes: Optional[int] = Field(
+        None,
+        gt=0,
+        description=(
+            "Travel time, set whenever the user gives one ('a 10 minute drive')."
+        ),
+    )
+    travel_mode: TravelMode = "driving"
     competition_type: Optional[str] = Field(
         None,
         description=(
@@ -64,10 +71,8 @@ class ScoreSitesArgs(BaseModel):
     competitors_path: Optional[str] = Field(
         None,
         description=(
-            "The user's own competitor layer, a filename in outputs/ or user_data/ "
-            "and not a path. The competition criterion then counts its features "
-            "within 1km of each site instead of OSM ones. Give this or "
-            "competition_type, not both."
+            "The user's own competitor layer to count instead, a filename in outputs/ "
+            "or user_data/ and not a path. Give this or competition_type, not both."
         ),
     )
     output_filename: Optional[str] = Field(
@@ -78,7 +83,7 @@ class ScoreSitesArgs(BaseModel):
 
 OPENTOPODATA_MAX_LOCATIONS = 100
 
-# every criterion that counts nearby features counts them within this distance
+# used when no travel time is given
 SITE_RADIUS_M = 1000
 POPULATION_RADIUS_M = 2000
 
@@ -102,6 +107,28 @@ GREEN_SPACE_TAGS = {
     "leisure": ["park", "garden", "nature_reserve"],
 }
 
+FIGURE_FORMATS = {"green_space": "{:,.1f}%", "flood_risk": "{:,.0f} m"}
+COUNT_FORMAT = "{:,.0f}"
+
+
+def _travel_time_areas(
+    site_list: list[dict], travel_mode: str, minutes: int
+) -> list | str:
+    areas = []
+    for site in site_list:
+        rings = isochrone_polygons(
+            site["lat"], site["lon"], travel_mode, [minutes], "auto"
+        )
+        if isinstance(rings, str):
+            return rings
+        if not rings:
+            return (
+                f"No {minutes} minute {travel_mode} area came back for {site['name']}, "
+                "so the sites could not be compared and nothing was saved."
+            )
+        areas.append(rings[0]["geometry"])
+    return areas
+
 
 def score_sites(
     sites: str = None,
@@ -109,6 +136,8 @@ def score_sites(
     name_column: str = None,
     criteria: str = "population,amenities,transport,flood_risk,green_space",
     weights: str = None,
+    minutes: int = None,
+    travel_mode: str = "driving",
     competition_type: str = None,
     competitors_path: str = None,
     output_filename: str = None,
@@ -169,8 +198,7 @@ def score_sites(
     if "competition" in criteria_list and competition_type:
         competition_tags = tags_for_category(competition_type)
 
-    competitor_metric = None
-    competitor_crs = None
+    competitor_frame = None
     if competitors_path:
         competitor_frame = read_layer_file(
             tool_input_path("competitors_path", competitors_path)
@@ -180,8 +208,25 @@ def score_sites(
         if competitor_frame.crs is None:
             competitor_frame = competitor_frame.set_crs("EPSG:4326")
         competitor_frame = competitor_frame.to_crs("EPSG:4326")
-        competitor_crs = competitor_frame.estimate_utm_crs()
-        competitor_metric = competitor_frame.to_crs(competitor_crs)
+
+    if minutes:
+        travel_areas = _travel_time_areas(site_list, travel_mode, minutes)
+        if isinstance(travel_areas, str):
+            return travel_areas
+        population_areas = site_areas = travel_areas
+        measured_inside = f"a {minutes} minute {travel_mode} area around each site"
+    else:
+        population_areas = [
+            circle_around(site["lon"], site["lat"], POPULATION_RADIUS_M)
+            for site in site_list
+        ]
+        site_areas = [
+            circle_around(site["lon"], site["lat"], SITE_RADIUS_M)
+            for site in site_list
+        ]
+        measured_inside = (
+            "a straight-line distance, 2 km for population and 1 km for the rest"
+        )
 
     site_elevations = [None] * len(site_list)
     if "flood_risk" in criteria_list:
@@ -215,29 +260,25 @@ def score_sites(
     if competition_tags:
         tag_groups.append(competition_tags)
 
-    site_circles = [
-        circle_around(site["lon"], site["lat"], SITE_RADIUS_M) for site in site_list
-    ]
     all_osm_features = None
     overpass_failures = []
     if tag_groups:
         try:
-            all_osm_features = osm_features_around(site_circles, merge_tags(tag_groups))
+            all_osm_features = osm_features_around(site_areas, merge_tags(tag_groups))
         except Exception as error:
             overpass_failures.append(f"Overpass failed: {error}")
 
-    for site_index, (site, site_circle) in enumerate(zip(site_list, site_circles)):
-        lat, lon = site["lat"], site["lon"]
+    for site_index, (site_area, population_area) in enumerate(
+        zip(site_areas, population_areas)
+    ):
         osm_features = None
         if all_osm_features is not None:
-            osm_features = all_osm_features[all_osm_features.intersects(site_circle)]
+            osm_features = all_osm_features[all_osm_features.intersects(site_area)]
 
         for criterion in criteria_list:
             score = None
             if criterion == "population":
-                score, _ = population_inside(
-                    circle_around(lon, lat, POPULATION_RADIUS_M)
-                )
+                score, _ = population_inside(population_area)
 
             elif criterion == "amenities" and osm_features is not None:
                 score = len(features_matching_tags(osm_features, AMENITY_TAGS))
@@ -250,16 +291,10 @@ def score_sites(
 
             elif criterion == "green_space" and osm_features is not None:
                 greens = features_matching_tags(osm_features, GREEN_SPACE_TAGS)
-                score = percent_covered(site_circle, greens.geometry)
+                score = percent_covered(site_area, greens.geometry)
 
-            elif criterion == "competition" and competitor_metric is not None:
-                site_point = (
-                    gpd.GeoSeries([Point(lon, lat)], crs="EPSG:4326")
-                    .to_crs(competitor_crs)
-                    .iloc[0]
-                )
-                near = competitor_metric.geometry.distance(site_point)
-                score = int((near <= SITE_RADIUS_M).sum())
+            elif criterion == "competition" and competitor_frame is not None:
+                score = int(competitor_frame.intersects(site_area).sum())
 
             elif criterion == "competition" and osm_features is not None:
                 score = len(features_matching_tags(osm_features, competition_tags))
@@ -333,6 +368,9 @@ def score_sites(
         }
         if "feature_id" in site:
             row["feature_id"] = site["feature_id"]
+        if minutes:
+            row["minutes"] = minutes
+            row["mode"] = travel_mode
         for criterion in criteria_list:
             raw = raw_scores[criterion][i]
             row[f"{criterion}_raw"] = float("nan") if raw is None else round(raw, 1)
@@ -362,16 +400,22 @@ def score_sites(
     output_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
     gdf.to_file(output_path, driver="GPKG")
 
-    # Build readable response
-    parts = [f"Site scoring results ({', '.join(weight_by_criterion)}):"]
-    parts.append("")
+    weights_used = ", ".join(
+        f"{criterion} {weight:g}" for criterion, weight in weight_by_criterion.items()
+    )
+    parts = [
+        f"Site scoring results. Weights: {weights_used}. Measured inside {measured_inside}.",
+        "",
+    ]
     for row in rows:
-        line = f"#{row['rank']} {row['name']} — {row['total_score']}/100"
-        details = []
-        for c in weight_by_criterion:
-            details.append(f"{c}={row[f'{c}_score']:.0f}")
-        line += f" ({', '.join(details)})"
-        parts.append(line)
+        figures = ", ".join(
+            f"{criterion} {FIGURE_FORMATS.get(criterion, COUNT_FORMAT).format(row[f'{criterion}_raw'])}"
+            f" (scores {row[f'{criterion}_score']:.0f})"
+            for criterion in weight_by_criterion
+        )
+        parts.append(
+            f"#{row['rank']} {row['name']}: {row['total_score']}/100, {figures}"
+        )
 
     notes = [*resolved_sites.notes(), *missing_notes]
     if notes:
@@ -386,6 +430,11 @@ def score_sites(
     parts.append(
         f"Saved to outputs/{output_filename}.gpkg. "
         f"Center: lon={mid_lon:.4f}, lat={mid_lat:.4f}"
+    )
+    parts.append(
+        "In the answer, list every site in this order with its score and figures, then "
+        "the weights and what they were measured inside. Recommend sites from the top "
+        "of this ranking, and compare figures only as they are written here."
     )
 
     return "\n".join(parts)
