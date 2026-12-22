@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 2026-12-22: `ptolemy_query` has a `search_datasets` action. It finds published datasets by
   words and by a box, and replies with the licence, credit line, version, coverage and branch
   id of each. The viewer eval has a task for the `dataset.search` action.
+- 2026-12-22: files `ptolemy_query` writes have the dataset's credit line in a
+  `ptolemy_attribution` column, which the viewer shows on the map. A dataset with no
+  credit line adds no column, and an export whose credit cannot be read fails.
 
 ### Fixed
 - 2026-12-22: `trade_area` and `score_sites` named the sites of an uploaded table

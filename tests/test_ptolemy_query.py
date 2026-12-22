@@ -11,10 +11,24 @@ from tests.geokode_fakes import json_response
 PTOLEMY_MAXIMUM_PAGE = 10_000
 
 
-def fake_ptolemy(feature_count):
+CREDIT = "Contains information licensed under the licence"
+
+
+def fake_ptolemy(feature_count, attribution=CREDIT, metadata_status=200):
     points = [Point(index / 1000, 0) for index in range(feature_count)]
 
     def get(url, params=None, headers=None, timeout=None):
+        if url.endswith("/api/v1/branches/branch-1"):
+            return json_response({"id": "branch-1", "dataset_id": "dataset-1"})
+        if url.endswith("/api/v1/datasets/dataset-1/metadata"):
+            response = json_response({"attribution": attribution}, metadata_status)
+            if metadata_status >= 400:
+
+                def refuse():
+                    raise ConnectionError(f"metadata answered {metadata_status}")
+
+                response.raise_for_status = refuse
+            return response
         limit = min(max(params["limit"], 1), PTOLEMY_MAXIMUM_PAGE)
         if url.endswith("/export/geojson"):
             offset = params.get("offset", 0)
@@ -115,6 +129,41 @@ def test_a_bounding_box_past_one_request_is_refused(monkeypatch, tool_outputs):
 
     assert result.startswith("ERROR"), result
     assert "smaller box" in result
+    assert not (tool_outputs / "parcels.gpkg").exists()
+
+
+def export(**arguments):
+    return ptolemy_query(
+        "export", branch_id="branch-1", output_filename="parcels", **arguments
+    )
+
+
+@pytest.mark.parametrize("query", [export, query_bbox])
+def test_every_row_of_a_written_file_has_the_dataset_credit(monkeypatch, tool_outputs, query):
+    monkeypatch.setitem(sys.modules, "requests", fake_ptolemy(3))
+
+    query()
+
+    written = gpd.read_file(tool_outputs / "parcels.gpkg")
+    assert list(written["ptolemy_attribution"]) == [CREDIT] * 3
+
+
+@pytest.mark.parametrize("query", [export, query_bbox])
+def test_a_dataset_without_a_credit_adds_no_column(monkeypatch, tool_outputs, query):
+    monkeypatch.setitem(sys.modules, "requests", fake_ptolemy(3, attribution=None))
+
+    query()
+
+    assert "ptolemy_attribution" not in gpd.read_file(tool_outputs / "parcels.gpkg").columns
+
+
+@pytest.mark.parametrize("query", [export, query_bbox])
+def test_a_credit_that_cannot_be_read_writes_no_file(monkeypatch, tool_outputs, query):
+    monkeypatch.setitem(sys.modules, "requests", fake_ptolemy(3, metadata_status=503))
+
+    with pytest.raises(ConnectionError, match="metadata answered 503"):
+        query()
+
     assert not (tool_outputs / "parcels.gpkg").exists()
 
 

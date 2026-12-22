@@ -576,12 +576,20 @@ def test_score_sites_rows_carry_the_ptolemy_id_of_an_exported_site(
             ]
         ],
     }
+    answers = {
+        "/export/geojson": export,
+        "/branches/branch-1": {"dataset_id": "dataset-1"},
+        "/datasets/dataset-1/metadata": {"attribution": None},
+    }
     monkeypatch.setitem(
         sys.modules,
         "requests",
         SimpleNamespace(
             get=lambda url, params=None, headers=None, timeout=None: SimpleNamespace(
-                json=lambda: export, raise_for_status=lambda: None
+                json=lambda: next(
+                    body for ending, body in answers.items() if url.endswith(ending)
+                ),
+                raise_for_status=lambda: None,
             )
         ),
     )

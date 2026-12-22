@@ -45,6 +45,24 @@ class PtolemyQueryArgs(BaseModel):
     )
 
 
+ATTRIBUTION_COLUMN = "ptolemy_attribution"
+
+
+def _attribution_properties(api: str, branch_id: str, headers: dict) -> dict[str, str]:
+    import requests
+
+    branch = requests.get(f"{api}/branches/{branch_id}", headers=headers, timeout=15)
+    branch.raise_for_status()
+    metadata = requests.get(
+        f"{api}/datasets/{branch.json()['dataset_id']}/metadata",
+        headers=headers,
+        timeout=15,
+    )
+    metadata.raise_for_status()
+    attribution = metadata.json()["attribution"]
+    return {ATTRIBUTION_COLUMN: attribution} if attribution else {}
+
+
 def ptolemy_query(
     action: str,
     dataset_id: str = None,
@@ -171,11 +189,13 @@ def ptolemy_query(
                 "Fetch part of it with query_bbox, or pass a smaller limit."
             )
         features = features[:most]
+        attribution = _attribution_properties(api, branch_id, headers)
         # from_features drops each feature's top-level id
         for feature in features:
             feature["properties"] = {
                 **(feature.get("properties") or {}),
                 "ptolemy_id": feature.get("id"),
+                **attribution,
             }
         gdf = gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
         name = output_filename or f"ptolemy_{branch_id[:8]}"
@@ -228,10 +248,12 @@ def ptolemy_query(
                 "a smaller limit."
             )
         feats = feats[:limit]
+        attribution = _attribution_properties(api, branch_id, headers)
         records = []
         for f in feats:
             props = dict(f.get("properties") or {})
             props["ptolemy_id"] = f.get("id")
+            props.update(attribution)
             props["geometry"] = shapely_wkb.loads(bytes(f["geometry_wkb"]))
             records.append(props)
         gdf = gpd.GeoDataFrame(records, geometry="geometry", crs="EPSG:4326")
