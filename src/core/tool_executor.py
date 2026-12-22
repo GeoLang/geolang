@@ -41,8 +41,10 @@ EXECUTOR_URL_ENV = "GEOLANG_EXECUTOR_URL"
 EXECUTOR_SECRET_ENV = "GEOLANG_EXECUTOR_SECRET"
 # says the caller is the API rather than anything else that reached the port
 EXECUTOR_SECRET_HEADER = "X-Geolang-Executor"
-# a tool call routinely blocks for minutes: QGIS sessions, OSM extracts
-EXECUTOR_TIMEOUT_SECONDS = 900.0
+# over the longest wait for a turn, worker start and tool timeout added together
+EXECUTOR_TIMEOUT_SECONDS = 1100.0
+# anyio's default of 40 runs out when that many calls wait for a turn
+TOOL_CALL_THREADS = 200
 
 PTOLEMY_READ_SCOPE = "ptolemy:read"
 TILETOPIA_READ_SCOPE = "tiletopia:read"

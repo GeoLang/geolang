@@ -1,10 +1,14 @@
 # Tests for agents
 """The tool manifest and executor sibyl calls: geolang runs tools in-process."""
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from src.agents import agent_manager
 from src.agents.agent_manager import (
     approval_route_only,
     load_external_tools,
@@ -105,3 +109,55 @@ def test_bad_args_come_back_as_a_tool_error():
 
     assert response.status_code == 200
     assert response.json()["result"].startswith("❌ Invalid arguments:")
+
+
+FIRST_LOAD_BY_SEVERAL_THREADS = """
+from threading import Barrier, Thread
+from src.agents.agent_manager import load_external_tools
+
+together = Barrier(5)
+counts = []
+
+def load():
+    together.wait()
+    counts.append(len(load_external_tools()))
+
+threads = [Thread(target=load) for _ in range(5)]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join()
+print(*counts)
+"""
+
+
+def test_threads_that_load_the_tools_together_all_get_every_tool():
+    # a process that has imported nothing yet, which this one no longer is
+    answer = subprocess.run(
+        [sys.executable, "-c", FIRST_LOAD_BY_SEVERAL_THREADS],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=Path(__file__).parents[1],
+    )
+
+    assert answer.stdout.split() == [str(len(load_external_tools()))] * 5
+
+
+def test_an_edited_tool_file_is_loaded_again(monkeypatch, tmp_path):
+    tool_file = tmp_path / "probe.py"
+    tool_file.write_text("")
+    loads = []
+    monkeypatch.setattr(agent_manager, "TOOLS_DIRECTORY", tmp_path)
+    monkeypatch.setattr(agent_manager, "_loaded_tools", None)
+    monkeypatch.setattr(
+        agent_manager, "_load_from_disk", lambda: loads.append(True) or []
+    )
+
+    load_external_tools()
+    load_external_tools()
+    assert len(loads) == 1
+
+    os.utime(tool_file, ns=(0, 0))
+    load_external_tools()
+    assert len(loads) == 2

@@ -6,9 +6,11 @@ import inspect
 import logging
 import pkgutil
 import sys
+import threading
+from dataclasses import dataclass
 from pathlib import Path
 
-from src.agents.tool_imports import missing_packages
+from src.agents.tool_imports import TOOLS_DIRECTORY, missing_packages
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +18,7 @@ CALLER_CODE_ATTRIBUTE = "TOOL_RUNS_CALLER_CODE"
 APPROVAL_ROUTE_ATTRIBUTE = "TOOL_APPROVAL_ROUTE_ONLY"
 SUPERSEDED_BY_ATTRIBUTE = "TOOL_SUPERSEDED_BY"
 USER_APPROVAL_ATTRIBUTE = "TOOL_NEEDS_USER_APPROVAL"
+NO_WORKER_ATTRIBUTE = "TOOL_NEEDS_NO_WORKER"
 
 # Ensure the tools/ package (under src/agents/tools/) is importable by name.
 AGENTS_DIR = str(Path(__file__).parent)
@@ -293,8 +296,30 @@ PERSONA = (
 )
 
 
-def load_external_tools():
-    """Load tool modules, force-reloading from disk every time so edits take effect.
+@dataclass
+class LoadedTools:
+    modified_at: dict[str, int]
+    tools: list[tuple]
+
+
+_loaded_tools: LoadedTools | None = None
+_load_lock = threading.Lock()
+
+
+def load_external_tools() -> list[tuple]:
+    global _loaded_tools
+    # shapely stays half imported for good when two threads import tools at once
+    with _load_lock:
+        modified_at = {
+            path.name: path.stat().st_mtime_ns for path in TOOLS_DIRECTORY.glob("*.py")
+        }
+        if _loaded_tools is None or _loaded_tools.modified_at != modified_at:
+            _loaded_tools = LoadedTools(modified_at, _load_from_disk())
+        return list(_loaded_tools.tools)
+
+
+def _load_from_disk() -> list[tuple]:
+    """Load tool modules, force-reloading the ones already imported.
 
     Each tool module under ``src/agents/tools/`` exposes ``TOOL_FUNCTION`` and
     ``TOOL_SCHEMA`` (a pydantic model describing its arguments). Returns a list of
@@ -365,3 +390,7 @@ def needs_user_approval(func) -> bool:
     """Whether the tool refuses what the user has not approved in the viewer,
     declared by the tool module as ``TOOL_NEEDS_USER_APPROVAL = True``."""
     return bool(getattr(inspect.getmodule(func), USER_APPROVAL_ATTRIBUTE, False))
+
+
+def needs_no_worker(func) -> bool:
+    return bool(getattr(inspect.getmodule(func), NO_WORKER_ATTRIBUTE, False))

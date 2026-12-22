@@ -28,13 +28,15 @@ from contextlib import asynccontextmanager
 from threading import Event
 from typing import Annotated
 
+import anyio.to_thread
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, ValidationError
 
-from src.agents.agent_manager import load_external_tools
-from src.api.tool_worker_pool import ToolRun, tool_workers
+from src.agents.agent_manager import load_external_tools, needs_no_worker
+from src.api.tool_worker_pool import ToolRun, execute, tool_workers
 from src.core.tool_executor import (
     EXECUTOR_SECRET_ENV,
+    TOOL_CALL_THREADS,
     caller_disconnected_event,
     executor_secret,
 )
@@ -65,6 +67,8 @@ def executor_auth(
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    anyio.to_thread.current_default_thread_limiter().total_tokens = TOOL_CALL_THREADS
+    load_external_tools()
     tool_workers.start()
     yield
     tool_workers.shutdown()
@@ -107,20 +111,20 @@ def run_tool(
     except ValidationError as e:
         return {"error": f"Invalid arguments: {e}"}
 
-    return tool_workers.run(
-        ToolRun(
-            name=name,
-            module=func.__module__,
-            qualified_name=func.__qualname__,
-            args=args,
-            token=bearer_token(authorization),
-            outputs_directory=directory,
-            document_id=request.document_id,
-        ),
-        caller_disconnected,
+    tool_run = ToolRun(
+        name=name,
+        module=func.__module__,
+        qualified_name=func.__qualname__,
+        args=args,
+        token=bearer_token(authorization),
+        outputs_directory=directory,
+        document_id=request.document_id,
     )
+    if needs_no_worker(func):
+        return execute(tool_run)
+    return tool_workers.run(tool_run, caller_disconnected)
 
 
 @app.get("/health")
-def health():
+async def health():
     return {"status": "ok"}

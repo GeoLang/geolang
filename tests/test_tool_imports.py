@@ -3,7 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from src.agents import tool_imports
+from src.agents import agent_manager, tool_imports
 from src.agents.tool_imports import missing_packages, required_packages
 from src.api import server
 
@@ -65,6 +65,7 @@ def test_a_package_on_the_bridged_qgis_paths_counts_as_installed(tmp_path, monke
 
 @pytest.fixture
 def networkx_missing(monkeypatch):
+    monkeypatch.setattr(agent_manager, "_loaded_tools", None)
     real_find_spec = tool_imports.find_spec
     monkeypatch.setattr(
         tool_imports,

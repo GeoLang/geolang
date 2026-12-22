@@ -181,3 +181,4 @@ def viewer_control(
 
 TOOL_FUNCTION = viewer_control
 TOOL_SCHEMA = ViewerControlArgs
+TOOL_NEEDS_NO_WORKER = True

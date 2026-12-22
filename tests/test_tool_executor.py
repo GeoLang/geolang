@@ -19,7 +19,8 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from src.api import executor, tool_worker_pool
+from src.agents.agent_manager import load_external_tools, needs_no_worker
+from src.api import executor, tool_run_queue, tool_worker_pool
 from src.api.tool_worker_pool import (
     MAX_CONCURRENT_ENV,
     MEMORY_LIMIT_ENV,
@@ -41,6 +42,7 @@ from src.core.tool_executor import (
     AGORA_READ_SCOPE,
     EXECUTOR_SECRET_ENV,
     EXECUTOR_SECRET_HEADER,
+    EXECUTOR_TIMEOUT_SECONDS,
     EXECUTOR_URL_ENV,
     GEODUKT_RUN_SCOPE,
     PTOLEMY_READ_SCOPE,
@@ -595,6 +597,8 @@ ALLOCATION_CHUNKS = 24
 # longer than the limit the test sets, so the kill is what ends the run
 PAST_THE_LIMIT_SECONDS = 30
 HELD_WORKER_SECONDS = 2
+QUEUED_RUNS = 5
+QUEUED_RUN_TIME_LIMIT_SECONDS = 6
 
 
 def tool_that_allocates_past_the_limit():
@@ -655,29 +659,89 @@ def test_a_tool_over_the_time_limit_is_killed(monkeypatch, only_tool):
     }
 
 
-def test_more_runs_than_the_limit_are_told_the_executor_is_busy(
+def test_queued_runs_all_finish_and_the_time_limit_leaves_out_their_wait(
     monkeypatch, only_tool
 ):
     monkeypatch.setenv(MAX_CONCURRENT_ENV, "1")
+    monkeypatch.setenv(TIMEOUT_ENV, str(QUEUED_RUN_TIME_LIMIT_SECONDS))
     only_tool(tool_that_holds_its_worker)
     answers = []
+    started = time.monotonic()
 
     def call():
         answers.append(run(name="tool_that_holds_its_worker").json())
 
-    callers = [Thread(target=call) for _ in range(2)]
+    callers = [Thread(target=call) for _ in range(QUEUED_RUNS)]
     for caller in callers:
         caller.start()
     for caller in callers:
         caller.join()
 
-    assert {"result": "held a worker"} in answers
-    assert {
+    assert answers == [{"result": "held a worker"}] * QUEUED_RUNS
+    assert time.monotonic() - started > QUEUED_RUN_TIME_LIMIT_SECONDS
+
+
+@pytest.fixture
+def every_slot_taken(monkeypatch):
+    monkeypatch.setenv(MAX_CONCURRENT_ENV, "1")
+    monkeypatch.setattr(tool_run_queue, "MAXIMUM_WAIT_SECONDS", 0.2)
+    with tool_workers.queue.turn("another-caller", Event()):
+        yield
+
+
+def test_a_run_whose_wait_runs_out_is_told_not_to_call_again(every_slot_taken, one_tool):
+    assert run().json() == {
         "error": (
-            "the tool executor is at its limit of 1 tool runs, "
-            "try tool_that_holds_its_worker again in a moment"
+            "the service is busy. tool_that_reports_its_caller waited 0.2 seconds for "
+            "its turn and did not start. Do not call tool_that_reports_its_caller or "
+            "any other tool again in this reply. Tell the user that the service is "
+            "busy and that they can ask again in a few minutes"
         )
-    } in answers
+    }
+
+
+@pytest.mark.parametrize(
+    "name, args, expected",
+    [
+        ("viewer_control", {"action": "run", "name": "camera.fly_to"}, "camera.fly_to"),
+        ("sql_query", {"sql": "SELECT 1"}, "SELECT 1"),
+        ("list_outputs", {}, "outputs/mine.txt"),
+    ],
+)
+def test_a_tool_that_needs_no_worker_answers_while_every_slot_is_taken(
+    every_slot_taken, tool_outputs, monkeypatch, name, args, expected
+):
+    alice = caller_directory_name("alice")
+    with caller_directory_scope(alice):
+        Path(caller_outputs_dir(), "mine.txt").write_text("mine")
+    (tool_outputs / "not-mine.txt").write_text("not mine")
+
+    response = client.post(
+        f"/run/{name}",
+        json={"args": args, "outputs_directory": alice},
+        headers={EXECUTOR_SECRET_HEADER: SECRET},
+    )
+
+    assert expected in response.json()["result"]
+    assert "not-mine.txt" not in response.json()["result"]
+
+
+def test_only_tools_that_open_no_file_and_no_connection_go_without_a_worker():
+    without_a_worker = {
+        func.__name__ for func, _ in load_external_tools() if needs_no_worker(func)
+    }
+
+    assert without_a_worker == {"viewer_control", "sql_query", "list_outputs"}
+
+
+def test_the_api_waits_longer_than_a_queued_run_can_take():
+    longest_run = (
+        tool_run_queue.MAXIMUM_WAIT_SECONDS
+        + tool_worker_pool.WORKER_START_SECONDS
+        + tool_worker_pool.DEFAULT_TIMEOUT_SECONDS
+    )
+
+    assert longest_run < EXECUTOR_TIMEOUT_SECONDS
 
 
 # ── the three halves of a workflow, in three workers ─────────────────────

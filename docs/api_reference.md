@@ -280,8 +280,8 @@ Adding a tool takes one module in `src/agents/tools/` exporting `TOOL_FUNCTION` 
 | `GEOLANG_EXECUTOR_URL` | unset | Where the tool executor answers. Unset runs tools in the API process. |
 | `GEOLANG_EXECUTOR_SECRET` | unset | Shared value the executor checks its caller against. The executor refuses to start without it. |
 | `GEOLANG_TOOL_MEMORY_LIMIT_MB` | `3072` | Executor only. Memory a tool run may use before its worker is killed. |
-| `GEOLANG_TOOL_TIMEOUT_SECONDS` | `840` | Executor only. How long a tool run may take before its worker is killed. |
-| `GEOLANG_TOOL_MAX_CONCURRENT` | `2` | Executor only. Tool runs in flight. A call past this is told the executor is busy. |
+| `GEOLANG_TOOL_TIMEOUT_SECONDS` | `840` | Executor only. How long a tool run may take before its worker is killed. The wait for a turn is not counted. |
+| `GEOLANG_TOOL_MAX_CONCURRENT` | `2` | Executor only. Tool runs in flight. A call past this waits up to 120 seconds for its turn, then is told the service is busy. `viewer_control`, `sql_query` and `list_outputs` do not count. Keep it at or below the executor's CPU count. |
 | `APP_BASE_URL` | `http://localhost:8080` | URL Playwright loads for `/export-pdf` and `/export-png`. |
 | `PTOLEMY_URL` | `http://ptolemy:3000` | Ptolemy geodatabase (`ptolemy_query`). |
 | `PTOLEMY_API_TOKEN` | unset | Service-account bearer for `ptolemy_query` when the caller sent none. Read only with `GEOLANG_ALLOW_UNAUTHENTICATED` set. |

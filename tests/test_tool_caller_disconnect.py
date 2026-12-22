@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from starlette.applications import Starlette
 from starlette.routing import Route
 
+from src.agents.agent_manager import load_external_tools
 from src.api import executor, mcp_server, server, tool_worker_pool
 from src.api.mcp_server import MCP_PATH
 from src.api.tool_worker_pool import MAX_CONCURRENT_ENV, tool_workers
@@ -34,6 +35,9 @@ POLL_SECONDS = 0.05
 BLOCKING_TOOL = "tool_that_starts_a_child_and_blocks"
 ANSWERING_TOOL = "tool_that_answers"
 ANSWER = "answered"
+ANOTHER_CALLER = "another-caller"
+# over the 40 threads anyio starts with
+WAITING_CALLS = 60
 
 
 class PidsFileArgs(BaseModel):
@@ -138,7 +142,7 @@ def worker_and_child(pids_file: Path) -> list[int]:
 def run_has_ended(pids: list[int]) -> bool:
     return (
         eventually(lambda: not any(is_running(pid) for pid in pids))
-        and eventually(lambda: tool_workers._running == 0)
+        and eventually(lambda: not tool_workers.queue._running)
     )
 
 
@@ -222,6 +226,54 @@ def test_a_caller_leaving_the_executor_ends_the_worker(one_slot, pids_file):
         connection.close()
 
         assert run_has_ended(pids)
+
+
+def test_a_caller_leaving_the_queue_gives_up_its_place_before_a_slot_is_free(one_slot):
+    with serving(executor.app) as executor_server:
+        with tool_workers.queue.turn(ANOTHER_CALLER, Event()):
+            connection = post_without_waiting(
+                port_of(executor_server),
+                f"/run/{ANSWERING_TOOL}",
+                {"args": {}},
+                {EXECUTOR_SECRET_HEADER: EXECUTOR_SECRET},
+            )
+            assert eventually(lambda: tool_workers.queue._waiting)
+
+            connection.close()
+
+            assert eventually(lambda: not tool_workers.queue._waiting)
+
+
+def test_many_waiting_calls_leave_threads_for_a_tool_that_needs_no_worker(
+    monkeypatch, one_slot
+):
+    monkeypatch.setattr(
+        executor, "load_external_tools", lambda: [*TOOLS, *load_external_tools()]
+    )
+    headers = {EXECUTOR_SECRET_HEADER: EXECUTOR_SECRET}
+    with serving(executor.app, lifespan="on") as executor_server:
+        port = port_of(executor_server)
+        with tool_workers.queue.turn(ANOTHER_CALLER, Event()):
+            waiting = [
+                post_without_waiting(port, f"/run/{ANSWERING_TOOL}", {"args": {}}, headers)
+                for _ in range(WAITING_CALLS)
+            ]
+            assert eventually(
+                lambda: sum(map(len, list(tool_workers.queue._waiting.values())))
+                == WAITING_CALLS
+            )
+
+            answer = httpx.post(
+                f"http://127.0.0.1:{port}/run/viewer_control",
+                json={"args": {"action": "run", "name": "camera.fly_to"}},
+                headers=headers,
+                timeout=EVENTUALLY_SECONDS,
+            )
+
+            assert "camera.fly_to" in answer.json()["result"]
+            for connection in waiting:
+                connection.close()
+            assert eventually(lambda: not tool_workers.queue._waiting)
 
 
 def test_a_cancelled_executor_request_ends_the_worker(one_slot, pids_file):

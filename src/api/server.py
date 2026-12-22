@@ -47,6 +47,7 @@ from ag_ui.core import (
 )
 from ag_ui.encoder import EventEncoder
 
+import anyio.to_thread
 import httpx
 
 from src.core.layer_files import SHAPEFILE_SUFFIX, read_layer_file
@@ -97,6 +98,7 @@ from src.core.markers import (
     marker_payloads,
 )
 from src.core.tool_executor import (
+    TOOL_CALL_THREADS,
     caller_disconnected_event,
     execute_tool,
     report_configuration,
@@ -220,6 +222,9 @@ mcp_app, mcp_session_manager = create_mcp_app(tool_manifest, layer_geojson)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    anyio.to_thread.current_default_thread_limiter().total_tokens = TOOL_CALL_THREADS
+    # shapely stays half imported when the preload thread imports it at the same time
+    load_external_tools()
     Thread(target=preload_geo_stack, daemon=True).start()
     split_all_shares_file()
     # not in the executor, which mounts the same volume: one deleter is enough

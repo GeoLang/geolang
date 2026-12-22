@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from multiprocessing.connection import Connection
 
 from src.agents.agent_manager import load_external_tools
+from src.api import tool_run_queue
+from src.api.tool_run_queue import CallerLeftQueue, ToolRunQueue, WaitedTooLong
 from src.core.bound_document import bound_document_scope, document_id_of
 from src.core.planned_manifests import apply_operation, ask_the_executor_instead
 from src.core.user_token import user_token_scope
@@ -32,8 +34,6 @@ DEFAULT_MEMORY_LIMIT_MB = 3072
 DEFAULT_TIMEOUT_SECONDS = 840.0
 DEFAULT_MAX_CONCURRENT = 2
 
-# how long a call waits for a free worker before it is told the executor is busy
-FREE_WORKER_WAIT_SECONDS = 1.0
 # a fresh worker imports the geo stack before it can take a run
 WORKER_START_SECONDS = 120.0
 WORKER_EXIT_SECONDS = 2.0
@@ -62,8 +62,9 @@ RUN_FAILED_MESSAGES = {
     NEVER_STARTED: "{name} could not be started by the tool executor",
 }
 BUSY_MESSAGE = (
-    "the tool executor is at its limit of {limit} tool runs, "
-    "try {name} again in a moment"
+    "the service is busy. {name} waited {wait:g} seconds for its turn and did not "
+    "start. Do not call {name} or any other tool again in this reply. Tell the user "
+    "that the service is busy and that they can ask again in a few minutes"
 )
 
 
@@ -136,7 +137,7 @@ def _tool_function(module: str, qualified_name: str):
     return target
 
 
-def _execute(tool_run: ToolRun) -> dict:
+def execute(tool_run: ToolRun) -> dict:
     try:
         func = _tool_function(tool_run.module, tool_run.qualified_name)
         with (
@@ -167,7 +168,7 @@ def _worker_main(connection: Connection) -> None:
     load_external_tools()
     connection.send(READY)
     tool_run = connection.recv()
-    connection.send(_execute(tool_run))
+    connection.send(execute(tool_run))
     connection.close()
 
 
@@ -239,8 +240,7 @@ class ToolWorkerPool:
         self._idle: deque[Worker] = deque()
         self._idle_lock = threading.Lock()
         self._refill_lock = threading.Lock()
-        self._slots = threading.Condition()
-        self._running = 0
+        self.queue = ToolRunQueue(max_concurrent)
 
     def start(self) -> None:
         self._refill_in_background()
@@ -255,34 +255,26 @@ class ToolWorkerPool:
             _stop(worker)
 
     def run(self, tool_run: ToolRun, caller_disconnected: threading.Event) -> dict:
-        limit = max_concurrent()
-        if not self._take_slot(limit):
-            logger.warning(
-                f"tool {tool_run.name} refused: {limit} runs already in flight"
-            )
-            return {"error": BUSY_MESSAGE.format(limit=limit, name=tool_run.name)}
+        caller = tool_run.outputs_directory or ANONYMOUS_OUTPUTS_DIRECTORY
+        queued_at = time.monotonic()
         try:
-            return self._run_in_worker(
-                self._take_worker(), tool_run, caller_disconnected
-            )
-        finally:
-            self._release_slot()
-
-    def _take_slot(self, limit: int) -> bool:
-        deadline = time.monotonic() + FREE_WORKER_WAIT_SECONDS
-        with self._slots:
-            while self._running >= limit:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                self._slots.wait(remaining)
-            self._running += 1
-            return True
-
-    def _release_slot(self) -> None:
-        with self._slots:
-            self._running -= 1
-            self._slots.notify()
+            with self.queue.turn(caller, caller_disconnected):
+                waited = time.monotonic() - queued_at
+                logger.info(f"tool {tool_run.name} waited {waited:.2f} s for its turn")
+                return self._run_in_worker(
+                    self._take_worker(), tool_run, caller, caller_disconnected
+                )
+        except WaitedTooLong:
+            wait = tool_run_queue.MAXIMUM_WAIT_SECONDS
+            logger.warning(f"tool {tool_run.name} refused: no turn in {wait:g} s")
+            return {"error": BUSY_MESSAGE.format(name=tool_run.name, wait=wait)}
+        except CallerLeftQueue:
+            logger.info(f"tool {tool_run.name} left the queue: {CALLER_DISCONNECTED}")
+            return {
+                "error": RUN_FAILED_MESSAGES[CALLER_DISCONNECTED].format(
+                    name=tool_run.name
+                )
+            }
 
     def _start_worker(self) -> Worker:
         ours, theirs = self._context.Pipe()
@@ -315,11 +307,14 @@ class ToolWorkerPool:
                     self._idle.append(worker)
 
     def _run_in_worker(
-        self, worker: Worker, tool_run: ToolRun, caller_disconnected: threading.Event
+        self,
+        worker: Worker,
+        tool_run: ToolRun,
+        caller: str,
+        caller_disconnected: threading.Event,
     ) -> dict:
         limit_mb = memory_limit_mb()
         timeout = tool_timeout_seconds()
-        caller = tool_run.outputs_directory or ANONYMOUS_OUTPUTS_DIRECTORY
         logger.info(f"tool {tool_run.name} started in worker {worker.process.pid}")
 
         _, failure = _next_message(

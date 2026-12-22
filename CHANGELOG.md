@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PROJ pipeline is refused too, because it can name grid files.
 
 ### Fixed
+- 2026-12-22: several people can chat at once. A tool call that found both worker slots
+  taken failed after one second. It now waits up to 120 seconds, and callers take
+  turns. `viewer_control`, `sql_query` and `list_outputs` take no slot any more.
+- 2026-12-22: the first tool calls after a start could arrive together and leave
+  shapely half imported, and every tool that imports it answered 404 until a restart.
+  Tools are now loaded once at startup, one thread at a time, and again only when a
+  tool file changes. They were loaded twice on every call, about 0.1 seconds each.
 - 2026-12-22: `run_workflow` said the session has no credentials when geodukt refused
   a shared natural earth file. It now gives geodukt's reason and says to copy the
   file with `export_to_gpkg` and plan again.

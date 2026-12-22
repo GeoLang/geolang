@@ -33,3 +33,4 @@ def list_outputs() -> str:
 
 TOOL_FUNCTION = list_outputs
 TOOL_SCHEMA = ListOutputsArgs
+TOOL_NEEDS_NO_WORKER = True
