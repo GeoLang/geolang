@@ -22,6 +22,7 @@ class PlanTransitTripArgs(BaseModel):
     departure: Optional[str] = Field(
         None, description="Local time, e.g. 2026-12-22T08:30. Default now."
     )
+    arrival: Optional[str] = Field(None, description="Arrive by, in place of departure.")
     output_filename: Optional[str] = None
 
 
@@ -53,9 +54,10 @@ def transit_answer(path: str, params: dict | None = None) -> dict:
 
 def time_now_at_the_stops() -> str:
     feeds = transit_answer("feeds")
-    if feeds["load_error"]:
-        raise TransitUnavailable(f"the timetables did not load: {feeds['load_error']}")
+    # itinera keeps the feeds loaded before when a new zip does not load
     if not feeds["feeds"]:
+        if feeds["load_error"]:
+            raise TransitUnavailable(f"the timetables did not load: {feeds['load_error']}")
         raise TransitUnavailable("no public transit timetable is loaded.")
     return datetime.now(ZoneInfo(feeds["timezone"])).strftime("%Y-%m-%dT%H:%M")
 
@@ -126,6 +128,7 @@ def plan_transit_trip(
     destination: str,
     departure: str | None = None,
     output_filename: str | None = None,
+    arrival: str | None = None,
 ) -> str:
     """Plan a trip by bus, tram, subway, train or ferry from the timetable."""
     places = {name: geocode_point(name) for name in (origin, destination)}
@@ -134,13 +137,15 @@ def plan_transit_trip(
             return place_not_found(name)
 
     try:
-        departure = departure or time_now_at_the_stops()
+        if not departure and not arrival:
+            departure = time_now_at_the_stops()
+        times = {"departure": departure, "arrival": arrival}
         trips = transit_answer(
             "plan",
             {
                 "from": "{},{}".format(*places[origin]),
                 "to": "{},{}".format(*places[destination]),
-                "departure": departure,
+                **{name: time for name, time in times.items() if time},
             },
         )["journeys"]
     except TransitUnavailable as error:
@@ -150,7 +155,14 @@ def plan_transit_trip(
     stem = (output_filename or default_stem).removesuffix(".gpkg")
     save_legs(trips[0], f"{stem}.gpkg")
 
-    asked_date = departure[:10]
+    if arrival:
+        asked = f"arriving by {arrival.replace('T', ' ')}"
+        order = "latest departure first"
+        asked_date = arrival[:10]
+    else:
+        asked = f"leaving at {departure.replace('T', ' ')} or later"
+        order = "earliest arrival first"
+        asked_date = departure[:10]
     listed = [
         describe_trip(number, trip, asked_date)
         for number, trip in enumerate(trips[:MOST_TRIPS_LISTED], start=1)
@@ -166,8 +178,7 @@ def plan_transit_trip(
     latitudes, longitudes = zip(*places.values())
     return "\n".join(
         [
-            f"Trips from {origin} to {destination} leaving at {departure.replace('T', ' ')} "
-            "or later, local time, earliest arrival first:",
+            f"Trips from {origin} to {destination} {asked}, local time, {order}:",
             *listed,
             *([f"Timetable: {', '.join(agencies)}"] if agencies else []),
             f"Saved the legs of trip 1 to outputs/{stem}.gpkg. Show it with the emit_ui_spec "

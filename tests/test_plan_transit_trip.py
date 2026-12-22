@@ -134,6 +134,32 @@ def test_at_most_three_trips_are_listed_and_the_next_day_is_named(tool_outputs, 
     assert "\n4. " not in result
 
 
+def test_an_arrival_time_lists_the_latest_departure_first(tool_outputs, itinera):
+    trips = [trip(ride("08:35", "08:58")), trip(ride("07:35", "07:58"))]
+    requested = itinera(plan={"journeys": trips})
+
+    result = plan_transit_trip("City Hall", "The Beaches", arrival="2026-12-22T09:00")
+
+    assert [params for _, params in requested] == [
+        {"from": "43.647,-79.38", "to": "43.67,-79.3", "arrival": "2026-12-22T09:00"}
+    ]
+    assert "arriving by 2026-12-22 09:00, local time, latest departure first:" in result
+    assert "earliest arrival" not in result
+    assert "1. 08:35 to 08:58" in result
+
+
+def test_a_new_zip_that_does_not_load_leaves_the_old_timetable_in_use(tool_outputs, itinera):
+    itinera(
+        feeds=FEEDS | {"load_error": "ttc.zip: trips.txt is missing"},
+        plan={"journeys": [trip(ride("08:35", "08:58"))]},
+    )
+
+    result = plan_transit_trip("City Hall", "The Beaches")
+
+    assert not is_tool_failure(result)
+    assert "1. 08:35 to 08:58" in result
+
+
 def test_a_headway_and_a_phoned_pick_up_are_told(tool_outputs, itinera):
     on_demand = ride(
         "08:35",

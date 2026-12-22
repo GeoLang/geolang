@@ -15,10 +15,7 @@ class TerrainProfileArgs(BaseModel):
     )
     n_samples: int = Field(
         50,
-        description=(
-            "Elevation samples along the transect, 10 to 100. More is smoother and "
-            "slower."
-        ),
+        description="Elevation samples along the transect, 10 to 100.",
     )
     output_filename: Optional[str] = Field(
         None,

@@ -77,7 +77,7 @@ PERSONA = (
     "Set alternatives=true when the user wants to compare routes. "
     "Do NOT use compute_route for catchment/coverage analysis — use calculate_isochrones instead. "
     "When the user asks how to get somewhere by bus, tram, train, subway, ferry or public transport, "
-    "use plan_transit_trip, not compute_route. "
+    "use plan_transit_trip, not compute_route. Pass arrival when they have to be there by a time. "
     # Site scoring
     "IMPORTANT: When the user wants to compare, rank, or score multiple locations, ALWAYS use score_sites. "
     "Do NOT manually download OSM data for each site and compare — score_sites does this automatically. "
