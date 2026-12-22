@@ -65,15 +65,15 @@ class TradeAreaArgs(BaseModel):
     demographics_path: Optional[str] = Field(
         None,
         description=(
-            "Polygon layer with numeric columns, e.g. census areas, a filename in "
-            "outputs/ or user_data/ and not a path."
+            "The user's polygon layer with other figures, e.g. income, a filename in "
+            "outputs/ or user_data/ and not a path. Not needed for population."
         ),
     )
     demographics_columns: Optional[str] = Field(
         None,
         description=(
             "Which columns of demographics_path to summarise, as "
-            "'population:sum,median_income:mean'. sum is area-weighted by the share "
+            "'households:sum,median_income:mean'. sum is area-weighted by the share "
             "of each area inside the trade area, mean is weighted by the "
             "intersecting area. Required with demographics_path."
         ),
@@ -146,8 +146,8 @@ def trade_area(
 ) -> str:
     """
     Trade areas around candidate sites: one travel-time catchment per site
-    carrying the population, the competitor count and an anchor count for each
-    traffic generator inside it, plus figures from a census layer.
+    with the population, competitor count and anchor counts inside it.
+    Population needs no user layer.
     """
 
     import geopandas as gpd

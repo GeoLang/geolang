@@ -49,8 +49,8 @@ class ScoreSitesArgs(BaseModel):
     weights: Optional[str] = Field(
         None,
         description=(
-            "Comma-separated, in criteria order, equal if omitted. For an order of "
-            "importance count down to 1, e.g. '3,2,1'."
+            "Comma-separated, in criteria order. Required when the user says what "
+            "matters most: 'A matters most, then B, then C' is '3,2,1'. Equal if omitted."
         ),
     )
     minutes: Optional[int] = Field(
@@ -193,6 +193,7 @@ def score_sites(
         weight_vals = [1.0] * len(criteria_list)
 
     raw_scores = {c: [] for c in criteria_list}
+    population_sources = []
 
     competition_tags = None
     if "competition" in criteria_list and competition_type:
@@ -278,7 +279,8 @@ def score_sites(
         for criterion in criteria_list:
             score = None
             if criterion == "population":
-                score, _ = population_inside(population_area)
+                score, population_source = population_inside(population_area)
+                population_sources.append(population_source)
 
             elif criterion == "amenities" and osm_features is not None:
                 score = len(features_matching_tags(osm_features, AMENITY_TAGS))
@@ -372,6 +374,13 @@ def score_sites(
         if minutes:
             row["minutes"] = minutes
             row["mode"] = travel_mode
+        if "population" in criteria_list:
+            row["population_source"] = population_sources[i]
+        if "competition" in criteria_list:
+            if competition_type:
+                row["competition_type"] = competition_type
+            else:
+                row["competitors_path"] = competitors_path
         for criterion in criteria_list:
             raw = raw_scores[criterion][i]
             row[f"{criterion}_raw"] = float("nan") if raw is None else round(raw, 1)

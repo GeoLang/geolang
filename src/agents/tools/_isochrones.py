@@ -95,8 +95,8 @@ def _itinera_polygons(
             continue
         features.append(
             {
-                "geometry": _widened_outline(
-                    answer["boundary"], lat, lon, EDGE_BUFFER_M[network_type]
+                "geometry": _itinera_outline(
+                    answer["boundary"], lat, lon, network_type
                 ),
                 "minutes": int(t_min),
                 "mode": travel_mode,
@@ -108,8 +108,8 @@ def _itinera_polygons(
     return features
 
 
-def _widened_outline(
-    boundary: list[list[float]], lat: float, lon: float, metres: float
+def _itinera_outline(
+    boundary: list[list[float]], lat: float, lon: float, network_type: str
 ):
     import geopandas as gpd
     from shapely.geometry import LineString, Polygon
@@ -120,9 +120,14 @@ def _widened_outline(
         [(node_lon, node_lat) for node_lat, node_lon in [*boundary, boundary[0]]]
     )
     ring_metric = gpd.GeoSeries([ring], crs="EPSG:4326").to_crs(metric_crs).iloc[0]
+    outline = Polygon(ring_metric)
+    metres = EDGE_BUFFER_M[network_type]
     # nodes along one straight road give a ring with no area
-    widened = Polygon(ring_metric.buffer(metres).exterior)
-    return gpd.GeoSeries([widened], crs=metric_crs).to_crs("EPSG:4326").iloc[0]
+    is_one_road_wide = outline.buffer(-metres).is_empty
+    # itinera's 10 minute walks in Toronto are 0.4 times Valhalla's area unwidened, and its drives 1.4 times
+    if network_type != "drive" or is_one_road_wide:
+        outline = Polygon(ring_metric.buffer(metres).exterior)
+    return gpd.GeoSeries([outline], crs=metric_crs).to_crs("EPSG:4326").iloc[0]
 
 
 def _valhalla_polygons(

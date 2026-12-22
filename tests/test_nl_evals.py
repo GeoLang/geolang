@@ -306,6 +306,22 @@ def test_score_sites_takes_the_uploaded_layer():
     assert not res.calls("geocode_place"), "the uploaded layer was geocoded again"
 
 
+def test_an_order_of_importance_becomes_falling_weights():
+    upload_candidate_sites()
+    res = run_prompt(
+        "Rank the sites in my uploaded candidate_sites layer. Few competing gyms "
+        "matters most, then transit, then the number of people nearby."
+    )
+
+    ranked = res.calls("score_sites")
+    assert ranked, f"called {[n for n, _ in res.tool_calls]}"
+    args = parse_args(ranked[-1])
+    criteria = [name.strip() for name in args["criteria"].split(",")]
+    assert args.get("weights"), args
+    weight_of = dict(zip(criteria, map(float, args["weights"].split(",")), strict=True))
+    assert weight_of["competition"] > weight_of["transport"] > weight_of["population"], args
+
+
 def test_a_trip_by_bus_uses_the_timetable():
     res = run_prompt("How do I get from Place d'Armes to Saint-Roman in Monaco by bus?")
     assert res.calls("plan_transit_trip"), f"called {[n for n, _ in res.tool_calls]}"

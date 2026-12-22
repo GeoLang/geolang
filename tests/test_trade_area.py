@@ -416,6 +416,8 @@ def test_score_sites_counts_a_competitor_layer_within_a_kilometre(
     assert osmnx.point_calls == []
 
     rows = _read_output("rival_scores").set_index("name")
+    assert set(rows["competitors_path"]) == {rivals_layer}
+    assert "competition_type" not in rows.columns
     assert rows.loc["town centre", "competition_raw"] == 2.0
     assert rows.loc["north depot", "competition_raw"] == 0.0
     # fewer competitors ranks higher

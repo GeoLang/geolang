@@ -12,7 +12,6 @@ from src.agents.tools.trade_area import trade_area
 from tests.geokode_fakes import fake_platform, geokode_hit, json_response
 
 LAT, LON = 52.6369, -1.1398
-WALKING_EDGE_BUFFER_METRES = 80
 SQUARE = [
     [LAT, LON],
     [LAT, LON + 0.004],
@@ -67,15 +66,25 @@ def test_a_band_itinera_fails_on_sends_every_band_to_valhalla(tool_outputs, serv
     assert set(bands["road_detail"]) == {"valhalla"}
 
 
-@pytest.mark.parametrize("boundary", [SQUARE, STRAIGHT_ROAD])
-def test_the_reached_nodes_are_widened_to_the_streets(tool_outputs, serve_itinera, boundary):
+@pytest.mark.parametrize(
+    ("travel_mode", "boundary", "widened_by_metres"),
+    [
+        ("walking", SQUARE, 80),
+        ("walking", STRAIGHT_ROAD, 80),
+        ("driving", SQUARE, 0),
+        ("driving", STRAIGHT_ROAD, 100),
+    ],
+)
+def test_walks_and_single_roads_are_widened_and_drives_are_not(
+    tool_outputs, serve_itinera, travel_mode, boundary, widened_by_metres
+):
     serve_itinera(
         lambda seconds: json_response({"reachable_nodes": 6, "boundary": boundary})
     )
 
     trade_area(
         sites=f"{LAT}, {LON}",
-        travel_mode="walking",
+        travel_mode=travel_mode,
         minutes=5,
         anchors="",
         output_filename="reach",
@@ -86,8 +95,8 @@ def test_the_reached_nodes_are_widened_to_the_streets(tool_outputs, serve_itiner
     # the area of a convex shape widened on every side
     expected_square_metres = (
         abs(area)
-        + perimeter * WALKING_EDGE_BUFFER_METRES
-        + math.pi * WALKING_EDGE_BUFFER_METRES**2
+        + perimeter * widened_by_metres
+        + math.pi * widened_by_metres**2
     )
     bands = gpd.read_file(tool_outputs / "reach.gpkg")
     assert bands.to_crs("EPSG:32630").area.iloc[0] == pytest.approx(

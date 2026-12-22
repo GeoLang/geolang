@@ -8,6 +8,7 @@ import pytest
 from osmnx._errors import InsufficientResponseError
 from shapely.geometry import Point, box
 
+from src.agents.tools._population import GHSL_SOURCE
 from src.agents.tools.score_sites import score_sites
 from tests.test_tools import _write_pop_raster
 from tests.test_trade_area import _fake_opentopodata
@@ -245,7 +246,7 @@ def fake_itinera(reach_degrees):
 
 
 def test_a_travel_time_replaces_both_distances(monkeypatch, tool_outputs, tmp_path):
-    itinera = fake_itinera(reach_degrees=0.022)
+    itinera = fake_itinera(reach_degrees=0.025)
     monkeypatch.setenv("ITINERA_URL", "http://itinera.test")
     monkeypatch.setitem(sys.modules, "requests", itinera)
     # 1.7 km and 5 km from the south site
@@ -279,6 +280,9 @@ def test_a_travel_time_replaces_both_distances(monkeypatch, tool_outputs, tmp_pa
         assert by_drive.loc[site, "population_raw"] > 1.15 * people_by_distance > 0
     assert set(by_drive["minutes"]) == {10}
     assert set(by_drive["mode"]) == {"driving"}
+    assert set(by_drive["population_source"]) == {GHSL_SOURCE}
+    assert set(by_drive["competition_type"]) == {"cafes"}
+    assert "competitors_path" not in by_drive.columns
     assert "Weights: population 2, competition 1" in result
     assert "10 minute driving area" in result
     south_people = f"population {by_drive.loc['south', 'population_raw']:,.0f} "
