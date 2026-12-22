@@ -1,0 +1,8 @@
+id = "dataset-search-in-view"
+prompt = "what parcel data covers this area?"
+notes = "Published data by topic, in the map view, so dataset.search and not dataset.list, which has no topic or place. The query is not checked, because parcel and parcels are both right."
+
+[expect]
+action = "run"
+name = "dataset.search"
+args = { in_view = true }

@@ -13,6 +13,8 @@ from src.core.utils import tool_output_path
 # ptolemy returns at most this many features per request, with no sign of the rest
 PTOLEMY_PAGE_FEATURES = 10_000
 EXPORT_MAXIMUM_FEATURES = 100_000
+# ptolemy lowers a larger limit to 200
+SEARCH_MAXIMUM_DATASETS = 200
 MORE_FEATURES_NOTE = "The limit was reached and there are more features, so this is a part. "
 
 
@@ -20,13 +22,15 @@ class PtolemyQueryArgs(BaseModel):
     action: str = Field(
         ...,
         description=(
-            "One of: 'list_datasets' (all datasets in the geodatabase), "
-            "'list_branches' (branches of one dataset, requires dataset_id), "
+            "One of: 'search_datasets' (published data, by optional search and box), "
+            "'list_datasets' (all datasets), "
+            "'list_branches' (requires dataset_id), "
             "'export' (save a branch's features as GPKG, requires branch_id), "
             "'query_bbox' (features in a bounding box, requires branch_id and "
             "min_lon, min_lat, max_lon, max_lat)."
         ),
     )
+    search: Optional[str] = Field(None, description="Words, all must match.")
     dataset_id: Optional[str] = Field(None, description="Dataset UUID.")
     branch_id: Optional[str] = Field(None, description="Branch UUID.")
     min_lon: Optional[float] = None
@@ -51,11 +55,11 @@ def ptolemy_query(
     max_lat: float = None,
     limit: int = None,
     output_filename: str = None,
+    search: str = None,
 ) -> str:
     """
     Save features of the platform geodatabase, its shared versioned layers, as a
-    file another tool reads, e.g. to buffer them. If the viewer offers them, use
-    dataset.list to list datasets for the user and dataset.draw_branch to draw one.
+    file another tool reads, e.g. to buffer them.
     """
     import os
 
@@ -69,6 +73,41 @@ def ptolemy_query(
     headers = service_headers("PTOLEMY_API_TOKEN")
 
     import requests
+
+    if action == "search_datasets":
+        box = (min_lon, min_lat, max_lon, max_lat)
+        if None in box and any(corner is not None for corner in box):
+            return "ERROR: a box needs min_lon, min_lat, max_lon and max_lat."
+        params = {
+            "q": search or "",
+            "limit": min(limit or SEARCH_MAXIMUM_DATASETS, SEARCH_MAXIMUM_DATASETS),
+        }
+        if None not in box:
+            params["bbox"] = ",".join(str(corner) for corner in box)
+        resp = requests.get(
+            f"{api}/catalog/search", params=params, headers=headers, timeout=15
+        )
+        resp.raise_for_status()
+        listings = resp.json()
+        if not listings:
+            return "No published dataset matches."
+        lines = ["Published datasets:"]
+        for listing in listings:
+            edited = ", edited since" if listing["changed_since_version"] else ""
+            west, south, east, north = listing["coverage"]
+            lines.append(
+                f"  • {listing['name']} (branch_id={listing['branch_id']}): "
+                f"{listing['description']}. "
+                f"{listing['feature_count']:,} {listing['geometry_type']} features, "
+                f"version {listing['version']}{edited}, "
+                f"licence {listing['license']} ({listing['license_url']}), "
+                f"credit \"{listing['attribution']}\", "
+                f"lon {west} to {east}, lat {south} to {north}"
+            )
+        if len(listings) == params["limit"]:
+            lines.append("There may be more, so narrow the search or raise the limit.")
+        lines.append("Use export or query_bbox with a branch_id to fetch features.")
+        return "\n".join(lines)
 
     if action == "list_datasets":
         resp = requests.get(f"{api}/datasets", headers=headers, timeout=15)
@@ -210,7 +249,7 @@ def ptolemy_query(
 
     return (
         f"ERROR: Unknown action '{action}'. "
-        "Use list_datasets, list_branches, export, or query_bbox."
+        "Use search_datasets, list_datasets, list_branches, export, or query_bbox."
     )
 
 

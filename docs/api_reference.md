@@ -239,7 +239,7 @@ The tool categories are:
 
 **Terrain and raster**: `terrain_profile`, `query_zonal_population`, `assess_environmental_risk`, `generate_heatmap`.
 
-**Platform services**: `ptolemy_query` (geodatabase datasets, branches and features), `list_tilesets` (TileTopia assets and catalogue), `query_elements` (the elements of an IFC model, from TileTopia), `sql_query` (in-browser DuckDB Spatial through a viewer command), `asset_readings` (what the sensors on the live map report, now or at a given time, from agora).
+**Platform services**: `ptolemy_query` (search of the published datasets, geodatabase datasets, branches and features), `list_tilesets` (TileTopia assets and catalogue), `query_elements` (the elements of an IFC model, from TileTopia), `sql_query` (in-browser DuckDB Spatial through a viewer command), `asset_readings` (what the sensors on the live map report, now or at a given time, from agora).
 
 **Workflows**: `list_workflow_operations` (geodukt transform catalogue), `plan_workflow` (validate a geodukt TOML manifest and emit the plan as a `__PLAN__` marker for approval), `run_workflow` (execute the approved manifest). Shared client code is in `_geodukt.py`, which the loader skips because of the leading underscore. Only `POST /workflow/approve` dispatches `approve_workflow.py` to record the user's approval.
 

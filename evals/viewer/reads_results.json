@@ -4,6 +4,7 @@
   "bim.enter": "BIM mode is on for Buildings with walk navigation. Its storeys are: Level 1, Level 2, Level 3.",
   "bim.show_storey": "Showing Level 2 and what is below it in Buildings, 2 storeys and 9 elements. The order comes from the middle height of each storey's elements, because the element API has no storey elevation.",
   "dataset.list": "2 datasets. Road Network: main, widening. Sensor Sites: main.",
+  "dataset.search": "Published datasets found: 1.\ncity_parcels: Property boundaries with zoning and addresses. 498569 multipolygon features. version 2026-12-22. licence City Open Licence (https://city.example/licence). credit \"Contains information licensed under the City Open Licence\". coverage -0.52, 51.28, 0.34, 51.7",
   "find_feature": "3 matches. Sensors: name \"Kingsway substation\" at -0.1284, 51.5061. Parcels: name \"Kingsway Yard\" at -0.1279, 51.5064. Buildings: name \"Old Brewery\" at -0.1290, 51.5058.",
   "live.list": "2 live maps: Riverside Live, Harbour Sensors.",
   "project.list": "2 projects: Riverside Widening, Harbour Redevelopment.",

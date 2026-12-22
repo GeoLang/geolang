@@ -116,3 +116,78 @@ def test_a_bounding_box_past_one_request_is_refused(monkeypatch, tool_outputs):
     assert result.startswith("ERROR"), result
     assert "smaller box" in result
     assert not (tool_outputs / "parcels.gpkg").exists()
+
+
+PUBLISHED = {
+    "id": "dataset-1",
+    "name": "parcels",
+    "description": "Toronto property boundaries",
+    "license": "Open Government Licence – Toronto",
+    "license_url": "https://open.toronto.ca/open-data-licence/",
+    "attribution": "Contains information licensed under the licence",
+    "version": "2026-12-22",
+    "published_at": "2026-12-22T15:04:05.123456Z",
+    "coverage": [-79.6393, 43.581, -79.1155, 43.8554],
+    "feature_count": 498569,
+    "geometry_type": "multipolygon",
+    "visibility": "public",
+    "branch_id": "branch-1",
+    "changed_since_version": True,
+}
+
+
+def fake_catalog(listings):
+    asked = []
+
+    def get(url, params=None, headers=None, timeout=None):
+        assert url.endswith("/api/v1/catalog/search"), url
+        asked.append(params)
+        return json_response(listings)
+
+    return SimpleNamespace(get=get, asked=asked)
+
+
+def test_a_search_sends_the_words_and_the_box_and_names_the_terms(monkeypatch):
+    ptolemy = fake_catalog([PUBLISHED])
+    monkeypatch.setitem(sys.modules, "requests", ptolemy)
+
+    result = ptolemy_query(
+        "search_datasets",
+        search="toronto parcels",
+        min_lon=-79.5,
+        min_lat=43.6,
+        max_lon=-79.3,
+        max_lat=43.7,
+    )
+
+    assert ptolemy.asked == [
+        {"q": "toronto parcels", "limit": 200, "bbox": "-79.5,43.6,-79.3,43.7"}
+    ]
+    assert "branch_id=branch-1" in result
+    assert "498,569 multipolygon features, version 2026-12-22, edited since" in result
+    assert PUBLISHED["license_url"] in result
+    assert PUBLISHED["attribution"] in result
+
+
+def test_a_full_page_of_a_search_past_the_maximum_says_there_may_be_more(monkeypatch):
+    ptolemy = fake_catalog([PUBLISHED] * 200)
+    monkeypatch.setitem(sys.modules, "requests", ptolemy)
+
+    result = ptolemy_query("search_datasets", limit=1000)
+
+    assert ptolemy.asked == [{"q": "", "limit": 200}]
+    assert "There may be more" in result
+
+
+def test_a_search_with_part_of_a_box_is_refused(monkeypatch):
+    ptolemy = fake_catalog([PUBLISHED])
+    monkeypatch.setitem(sys.modules, "requests", ptolemy)
+
+    assert ptolemy_query("search_datasets", min_lon=-79.5).startswith("ERROR")
+    assert ptolemy.asked == []
+
+
+def test_a_search_that_matches_nothing_says_so(monkeypatch):
+    monkeypatch.setitem(sys.modules, "requests", fake_catalog([]))
+
+    assert ptolemy_query("search_datasets", search="atlantis") == "No published dataset matches."

@@ -134,10 +134,11 @@ PERSONA = (
     # Platform geodatabase
     "When the user refers to data stored in the platform geodatabase (shared layers, "
     "versioned datasets, 'our data', a named enterprise dataset), use ptolemy_query: "
-    "list_datasets to discover, list_branches for versions, then export or query_bbox "
+    "search_datasets for what is published on a topic or place, list_datasets for every "
+    "dataset, list_branches for versions, then export or query_bbox "
     "to fetch features as a GPKG another tool reads. When the 'Viewer actions' list has "
-    "dataset.list and dataset.draw_branch, use those to say which datasets exist and to "
-    "draw a branch on the map. "
+    "dataset.search, dataset.list and dataset.draw_branch, use those to say which data is "
+    "available, to list datasets with their branches and to draw a branch on the map. "
     # Tileset discovery
     "When the user asks what 3D layers, tilesets, imagery, terrain, or buildings are "
     "available to display, call list_tilesets, then show the chosen one with "
