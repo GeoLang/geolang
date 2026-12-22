@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them, and a query refused at capacity is sent again.
 
 ### Changed
+- 2026-12-22: population comes from census areas where the population directory has a
+  `census.gpkg`, and from the GHS-POP raster outside them.
 - 2026-12-22: the site and risk tools read OSM features from a local extract when one is
   installed. Ten Toronto trade areas took 147 s through Overpass and take 4 s.
 

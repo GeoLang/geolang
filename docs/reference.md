@@ -237,6 +237,8 @@ mkdir -p population
 mv "${name}_V1_0.tif" population/ghsl_pop.tif
 ```
 
+Census areas are used before the raster where `TOOL_EXEC_DIR/population/census.gpkg` has them. The file needs polygons in EPSG:4326 with a `population` and a `source` column. An area partly inside is counted by the share of it that is inside, and the raster counts what the census areas leave out, when that is over 1% of the area asked for. ViewTopia's `scripts/load-toronto.py` writes such a file for Toronto, `data/toronto/toronto_census_da.gpkg`.
+
 With an executor configured, the executor is the process that needs the directory, read-only.
 
 ### MCP for outside agents

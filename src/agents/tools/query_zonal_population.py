@@ -3,7 +3,7 @@ from typing import Optional
 from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_output_path
 
-from ._population import GHSL_SOURCE, population_inside
+from ._population import WORLDPOP_SOURCE, population_inside
 
 
 class QueryZonalPopulationArgs(BaseModel):
@@ -38,8 +38,8 @@ def query_zonal_population(
     output_filename: str = None,
 ) -> str:
     """
-    Population within the polygons of a layer, such as isochrones, from the GHS-POP
-    raster: the total, overlaps counted once, and per feature. Without a raster
+    Population within the polygons of a layer, such as isochrones, from a census or the
+    GHS-POP raster: the total, overlaps counted once, and per feature. Without a raster
     WorldPop gives the total only.
     """
 
@@ -69,7 +69,7 @@ def query_zonal_population(
 
     if len(gdf) == 1:
         populations = [total]
-    elif source == GHSL_SOURCE:
+    elif WORLDPOP_SOURCE not in source:
         populations = [
             population_inside(polygon, raster_path)[0] for polygon in gdf.geometry
         ]

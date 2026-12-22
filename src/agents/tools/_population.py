@@ -1,5 +1,8 @@
-from src.core.layer_files import open_raster_file
-from src.core.utils import population_raster_path
+import os
+
+from src.core.geodesic import geodesic_area_km2
+from src.core.layer_files import open_raster_file, read_layer_file
+from src.core.utils import census_areas_path, population_raster_path
 
 GHSL_SOURCE = "GHSL GHS-POP 2020 (zonal sum)"
 WORLDPOP_SOURCE = "WorldPop wpgpas 2020 (age-sex pyramid sum)"
@@ -13,8 +16,55 @@ WORLDPOP_POLL_SECONDS = 30
 WORLDPOP_POLL_INTERVAL_SECONDS = 1.5
 
 
+# census area outlines leave slivers between them and along the shore
+LARGEST_IGNORED_SHARE = 0.01
+
+
 def population_inside(polygon, raster_path: str | None = None) -> tuple[int | None, str]:
-    raster_total = ghsl_sum(polygon, raster_path or population_raster_path())
+    if raster_path:
+        return _gridded_population(polygon, raster_path)
+    areas = _census_areas_touching(polygon)
+    if areas is None:
+        return _gridded_population(polygon, population_raster_path())
+
+    census_total = _area_weighted_population(polygon, areas)
+    census_source = areas["source"].iloc[0]
+    outside = polygon.difference(areas.union_all())
+    outside_share = geodesic_area_km2(outside) / geodesic_area_km2(polygon)
+    if outside_share <= LARGEST_IGNORED_SHARE:
+        return round(census_total), census_source
+    outside_total, outside_source = _gridded_population(
+        outside, population_raster_path()
+    )
+    if outside_total is None:
+        return None, NO_SOURCE
+    return (
+        round(census_total) + outside_total,
+        f"{census_source}, and {outside_source} for the {outside_share:.0%} of the "
+        "area outside it",
+    )
+
+
+def _census_areas_touching(polygon):
+    path = census_areas_path()
+    if not os.path.exists(path):
+        return None
+    areas = read_layer_file(path, bbox=polygon.bounds)
+    # a census leaves the count empty where it is withheld for privacy
+    areas = areas[areas["population"].notna()]
+    areas = areas[areas.intersects(polygon)]
+    return None if areas.empty else areas
+
+
+def _area_weighted_population(polygon, areas) -> float:
+    return sum(
+        population * geodesic_area_km2(area.intersection(polygon)) / geodesic_area_km2(area)
+        for population, area in zip(areas["population"], areas.geometry)
+    )
+
+
+def _gridded_population(polygon, raster_path: str | None) -> tuple[int | None, str]:
+    raster_total = ghsl_sum(polygon, raster_path)
     if raster_total is not None:
         return int(round(raster_total)), GHSL_SOURCE
     worldpop_total = worldpop_polygon(polygon)

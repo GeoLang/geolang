@@ -281,6 +281,10 @@ POPULATION_RASTER_NAMES = (
 )
 
 
+def census_areas_path() -> str:
+    return os.path.join(EXEC_DIR, POPULATION_DIRECTORY_NAME, "census.gpkg")
+
+
 def population_raster_path() -> str | None:
     """The caller's own GHS-POP raster, else the shared one, else None.
 
