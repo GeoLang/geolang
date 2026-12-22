@@ -311,6 +311,7 @@ def trade_area(
             "population": population,
             "population_source": population_source,
             "competitors": _count_intersecting(competitor_source, polygon),
+            "sites_left_out": resolved_sites.left_out_column(),
         }
         if "feature_id" in site:
             row["feature_id"] = site["feature_id"]

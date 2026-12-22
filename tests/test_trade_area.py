@@ -515,6 +515,9 @@ def test_a_consultants_table_keeps_its_names_and_reports_the_rows_it_cannot_use(
     kept = {"Town Centre", "North Depot", "Town Center"}
     assert set(_read_output("bands")["site"]) == kept
     assert set(_read_output("scores")["name"]) == kept
+    for output in ("bands", "scores"):
+        # the viewer parses it as JSON
+        assert set(_read_output(output)["sites_left_out"]) == {'["Unmapped Unit"]'}
     for answer in answers:
         assert "no coordinates for them: Unmapped Unit." in answer
         assert "more than once at one place: Town Centre, Town Center." in answer

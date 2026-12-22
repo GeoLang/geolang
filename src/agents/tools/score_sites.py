@@ -365,6 +365,7 @@ def score_sites(
             "lat": round(site["lat"], 4),
             "total_score": totals[i],
             "rank": 0,  # filled after sorting
+            "sites_left_out": resolved_sites.left_out_column(),
         }
         if "feature_id" in site:
             row["feature_id"] = site["feature_id"]

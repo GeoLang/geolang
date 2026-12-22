@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them, and a query refused at capacity is sent again.
 
 ### Changed
+- 2026-12-22: `trade_area` and `score_sites` write the names of the sites they left out to a
+  `sites_left_out` column, a JSON list, so the viewer's report can name them.
 - 2026-12-22: `score_sites` takes `minutes` and `travel_mode`, and then measures population,
   competitors, transit, amenities and green space inside that travel time. It counted
   people within 2 km for a request about a 10 minute drive. The reply has the figures and

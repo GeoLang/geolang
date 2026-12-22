@@ -1,3 +1,4 @@
+import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -21,6 +22,9 @@ SAME_PLACE_DECIMALS = 5
 class ResolvedSites:
     sites: list[dict]
     names_without_position: list[str] = field(default_factory=list)
+
+    def left_out_column(self) -> str:
+        return json.dumps(self.names_without_position)
 
     def notes(self) -> list[str]:
         notes = []
