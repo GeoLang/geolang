@@ -105,11 +105,8 @@ def asset_readings(
     offline_only: bool = False,
 ) -> str:
     """
-    Read what the sensors on the live map are reporting: every asset, whether it
-    is still reporting, and its latest value per reading kind.
-    Use this for questions about current or past conditions on the map, such as
-    which assets are over 30 degrees right now, what the cold room was doing at
-    3am, or which sensors have stopped reporting.
+    Read what the sensors on the live map report, now or at a past time: every asset,
+    whether it still reports, and its latest value per reading kind.
     """
     import asyncio
     import json

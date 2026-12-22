@@ -19,6 +19,7 @@ from evals.runner import run_events, sibyl_refuses_the_token
 from src.agents.agent_manager import PERSONA
 from src.api.viewer_state import run_fields
 from src.core.tool_failures import is_tool_failure
+from tests.georgia import georgia_counties
 
 GEOLANG = os.environ.get("NL_EVAL_GEOLANG", "http://localhost:8080")
 VIEWER_FIXTURES = Path(__file__).resolve().parent.parent / "evals" / "viewer"
@@ -342,6 +343,17 @@ def test_neighbouring_countries_get_different_colours():
 
 
 EDUCATION_LAYER = "education_by_county"
+GEORGIA_LAYER = "georgia_counties"
+
+
+def upload_geojson(name: str, collection: dict) -> None:
+    response = httpx.post(
+        f"{GEOLANG}/upload",
+        headers=auth_headers(),
+        files={"file": (f"{name}.geojson", json.dumps(collection).encode(), "application/geo+json")},
+        timeout=60,
+    )
+    response.raise_for_status()
 
 
 def upload_education_grid() -> None:
@@ -360,19 +372,7 @@ def upload_education_grid() -> None:
         for row in range(8)
         for column in range(8)
     ]
-    response = httpx.post(
-        f"{GEOLANG}/upload",
-        headers=auth_headers(),
-        files={
-            "file": (
-                f"{EDUCATION_LAYER}.geojson",
-                json.dumps({"type": "FeatureCollection", "features": features}).encode(),
-                "application/geo+json",
-            )
-        },
-        timeout=60,
-    )
-    response.raise_for_status()
+    upload_geojson(EDUCATION_LAYER, {"type": "FeatureCollection", "features": features})
 
 
 def test_clusters_of_a_value_are_not_clusters_of_points():
@@ -384,3 +384,45 @@ def test_clusters_of_a_value_are_not_clusters_of_points():
         call.get("value") == "education" and call.get("method") != "morans_i" for call in calls
     ), calls
     assert not res.calls("cluster_points")
+
+
+def upload_georgia() -> None:
+    counties = georgia_counties().rename(
+        columns={
+            "PctBach": "education",
+            "PctPov": "poverty",
+            "PctRural": "rural",
+        }
+    )
+    kept = counties[["name", "education", "poverty", "rural", "geometry"]]
+    upload_geojson(GEORGIA_LAYER, json.loads(kept.to_json()))
+
+
+def regression_calls(res: RunResult) -> list[dict]:
+    calls = [parse_args(args) for args in res.calls("regression")]
+    assert calls, f"regression not called; called {[n for n, _ in res.tool_calls]}"
+    return calls
+
+
+def test_an_effect_that_may_vary_by_place_is_fitted_locally():
+    upload_georgia()
+    res = run_prompt(
+        f"In {GEORGIA_LAYER}, does poverty explain education the same way across Georgia?"
+    )
+    assert any(
+        call.get("model") == "gwr"
+        and call.get("dependent") == "education"
+        and "poverty" in call.get("explanatory", [])
+        for call in regression_calls(res)
+    ), res.tool_calls
+
+
+def test_the_variables_that_predict_a_column_are_found_with_one_fit():
+    upload_georgia()
+    res = run_prompt(f"In {GEORGIA_LAYER}, which variables predict education?")
+    assert any(
+        call.get("model", "ols") == "ols"
+        and call.get("dependent") == "education"
+        and len(call.get("explanatory", [])) >= 2
+        for call in regression_calls(res)
+    ), res.tool_calls

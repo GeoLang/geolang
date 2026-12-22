@@ -200,6 +200,10 @@ PERSONA = (
     "of income', 'where are clusters of high education', or whether a column has a pattern in "
     "space, use spatial_autocorrelation with that column as value. Use cluster_points only for "
     "groups of points that are close together. "
+    # Regression
+    "IMPORTANT: When the user asks which columns explain or predict another column, use regression "
+    "with model='ols'. When they ask whether an effect is the same everywhere, or where it is "
+    "strong, use model='gwr'. If an ols answer says the residuals are clustered, offer gwr. "
     # Voronoi
     "IMPORTANT: When the user asks for 'Voronoi', 'Thiessen polygons', 'catchment zones per facility', "
     "'nearest-facility areas', or 'trade areas', use voronoi. "

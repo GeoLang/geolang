@@ -126,6 +126,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pyogrio.read_info` instead of reading every row, which `rows=0` still did.
 
 ### Added
+- 2026-12-22: `regression` fits a number column on other columns of a layer, once for the
+  whole layer (OLS) or around every feature (GWR), and maps where each effect is
+  significant. geodukt's `POST /statistics` computes it. To stay under the manifest byte
+  cap, six tool descriptions are shorter.
 - 2026-12-22: `plan_transit_trip` plans a trip by bus, tram, train or ferry from the
   timetables loaded in itinera, leaving now or at a given time, or arriving by one.
 - 2026-12-22: `spatial_autocorrelation` finds hot spots, clusters and outliers of a

@@ -39,12 +39,9 @@ def sql_query(
     color: str = "#3388ff",
     fit: bool = True,
 ) -> str:
-    """Run a DuckDB Spatial SQL query in the user's browser and optionally render
-    the result as a map layer. The escape hatch for one ad-hoc question over data
-    the viewer already reaches: attached layers, public GeoParquet/CSV URLs via
-    read_parquet/read_csv, or remote GeoJSON. Attaching a remote CSV or Parquet URL
-    as a table the user can then query by name is the viewer action sql.attach_url,
-    run through viewer_control, not a statement written here."""
+    """Run DuckDB Spatial SQL in the user's browser over attached layers, GeoParquet or
+    CSV URLs (read_parquet, read_csv) or remote GeoJSON, optionally drawn as a layer.
+    To attach a remote CSV or Parquet as a table, use the viewer action sql.attach_url."""
     import json
 
     cmd = {

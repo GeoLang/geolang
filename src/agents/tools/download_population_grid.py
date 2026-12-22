@@ -41,12 +41,9 @@ def download_population_grid(
     output_filename: str = None,
 ) -> str:
     """
-    Estimate population within a radius or polygon, as a zonal sum of the local
-    GHS-POP raster over the queried area, so the count matches the area drawn.
-    Falls back to the WorldPop API when no local raster is present. Returns the
-    total and saves the queried area as a polygon GPKG carrying the estimate.
-    Use this for population catchment, how many people live within a drive or
-    walk time, or the demographic coverage of a service area.
+    Population within a radius or polygon, from the GHS-POP
+    raster, or the WorldPop API without one. Saves the queried area as a polygon GPKG
+    with the estimate.
     """
     import os
 

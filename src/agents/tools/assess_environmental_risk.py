@@ -136,14 +136,9 @@ def assess_environmental_risk(
     output_filename: str = None,
 ) -> str:
     """
-    Score environmental risk for an area: flood risk from the share of the
-    sampled SRTM grid below 5m and 10m amplified by water proximity, distance to
-    water, green space share, industrial land nearby, and major roads as a
-    noise and pollution proxy.
-
-    Returns the scores and saves the assessment area as a polygon GPKG carrying
-    each score, readable per feature in the Feature Info panel (Inspect on the
-    toolbar).
+    Score environmental risk for an area: flood risk from elevation and distance to
+    water, green space, industry nearby and major roads. Saves the area as a polygon
+    GPKG with each score.
     """
     import time
 

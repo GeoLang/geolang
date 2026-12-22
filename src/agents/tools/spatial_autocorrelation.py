@@ -4,13 +4,19 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from src.core.layer_files import read_layer_file
-from src.core.user_token import service_headers
 from src.core.utils import tool_input_path, tool_output_path
 
-from ._geodukt import error_detail, geodukt_url
+from ._statistics import (
+    SIGNIFICANCE_LEVEL,
+    UNSHADED_COLOR,
+    StatisticsRefused,
+    describe_left_out,
+    feature_locations,
+    in_longitude_latitude,
+    number_column,
+    run_statistics,
+)
 
-UNSHADED_COLOR = "#9ca3af"
-SIGNIFICANCE_LEVEL = 0.05
 SHADED_COLUMNS = {
     "local_morans_i": "local_moran_class",
     "getis_ord_gi_star": "gi_star_significant_z",
@@ -75,69 +81,22 @@ def spatial_autocorrelation(
 ) -> str:
     """Find where high or low values of a number column cluster: hot spots, cold
     spots and outliers. For groups of nearby points use cluster_points."""
-    import numpy as np
-    import requests
-    import shapely
-    from pandas.api.types import is_bool_dtype, is_numeric_dtype
-
-    layer = read_layer_file(tool_input_path("input_path", input_path))
-    columns = [name for name in layer.columns if name != layer.geometry.name]
-    if value not in columns:
-        return f"ERROR: {input_path} has no column {value}. It has: {', '.join(columns)}"
-    number_columns = [
-        name
-        for name in columns
-        if is_numeric_dtype(layer[name]) and not is_bool_dtype(layer[name])
-    ]
-    if value not in number_columns:
-        return (
-            f"ERROR: {value} is not a number column. "
-            f"The number columns are: {', '.join(number_columns)}"
-        )
-
-    layer = layer.set_crs("EPSG:4326") if layer.crs is None else layer.to_crs("EPSG:4326")
-    centroids = shapely.centroid(layer.geometry.to_numpy())
-    longitudes, latitudes = shapely.get_x(centroids), shapely.get_y(centroids)
-    url = geodukt_url()
+    layer = in_longitude_latitude(
+        read_layer_file(tool_input_path("input_path", input_path))
+    )
     try:
-        response = requests.post(
-            f"{url}/statistics",
-            json={
+        result = run_statistics(
+            {
                 "method": method,
                 "neighbours": {"nearest": neighbours},
-                "locations": {
-                    "distance": "great_circle",
-                    "coordinates": [
-                        [longitude, latitude] if np.isfinite(longitude) else None
-                        for longitude, latitude in zip(
-                            longitudes.tolist(), latitudes.tolist()
-                        )
-                    ],
-                },
-                "value": {
-                    "name": value,
-                    "numbers": [
-                        number if np.isfinite(number) else None
-                        for number in layer[value].to_numpy(dtype=float, na_value=np.nan).tolist()
-                    ],
-                },
-            },
-            headers=service_headers(),
-            # geodukt queues a request for up to 60 seconds before it computes
-            timeout=(10, 180),
+                "locations": feature_locations(layer),
+                "value": number_column(layer, value),
+            }
         )
-    except requests.RequestException as error:
-        return f"ERROR: geodukt is unreachable at {url}: {error}"
-    if response.status_code != 200:
-        return f"ERROR: geodukt could not compute this: {error_detail(response)}"
-
-    result = response.json()
+    except StatisticsRefused as refusal:
+        return f"ERROR: {refusal}"
     report = result["report"]
-    left_out = (
-        f" {report['left_out_count']} features with no value or no geometry were left out."
-        if report["left_out_count"]
-        else ""
-    )
+    left_out = describe_left_out(report)
     if method == "morans_i":
         return describe_moran(value, report["moran"]) + left_out
 

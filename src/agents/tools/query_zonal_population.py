@@ -38,11 +38,9 @@ def query_zonal_population(
     output_filename: str = None,
 ) -> str:
     """
-    Grid-based population within a polygon such as an isochrone, from the GHSL
-    GHS-POP raster. Returns the total, overlaps counted once, and a per-feature
-    breakdown. Without a raster WorldPop gives the total only.
-    Use this when the user asks how many people live within a drive or walk
-    time, or wants accurate population catchment for a service area or depot.
+    Population within the polygons of a layer, such as isochrones, from the GHS-POP
+    raster: the total, overlaps counted once, and per feature. Without a raster
+    WorldPop gives the total only.
     """
 
     import geopandas as gpd

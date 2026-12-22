@@ -61,11 +61,16 @@ SWEEP_CENTER_LON = 7.4225
 SWEEP_CENTER_LAT = 43.7345
 
 
-def _point(lon, lat, name, category, population):
+def _point(lon, lat, name, category, population, visitors):
     return {
         "type": "Feature",
         "geometry": {"type": "Point", "coordinates": [lon, lat]},
-        "properties": {"name": name, "category": category, "population": population},
+        "properties": {
+            "name": name,
+            "category": category,
+            "population": population,
+            "visitors": visitors,
+        },
     }
 
 
@@ -87,11 +92,11 @@ def _box(min_lon, min_lat, max_lon, max_lat, region):
 POINTS_GEOJSON = {
     "type": "FeatureCollection",
     "features": [
-        _point(7.4210, 43.7345, "Port", "harbour", 120),
-        _point(7.4280, 43.7395, "Casino", "leisure", 80),
-        _point(7.4160, 43.7370, "Station", "transport", 200),
-        _point(7.4255, 43.7310, "Museum", "culture", 60),
-        _point(7.4185, 43.7325, "Market", "retail", 140),
+        _point(7.4210, 43.7345, "Port", "harbour", 120, 300),
+        _point(7.4280, 43.7395, "Casino", "leisure", 80, 900),
+        _point(7.4160, 43.7370, "Station", "transport", 200, 650),
+        _point(7.4255, 43.7310, "Museum", "culture", 60, 400),
+        _point(7.4185, 43.7325, "Market", "retail", 140, 520),
     ],
 }
 
@@ -227,6 +232,14 @@ SWEEP_ARGUMENTS: dict[str, ToolSample] = {
             "method": "getis_ord_gi_star",
             "neighbours": 2,
             "output_filename": "sweep_hot_spots",
+        },
+    ),
+    "regression": ToolSample(
+        args={
+            "input_path": POINTS_LAYER,
+            "dependent": "population",
+            "explanatory": ["visitors"],
+            "output_filename": "sweep_regression",
         },
     ),
     "voronoi": ToolSample(

@@ -37,6 +37,7 @@ TOOL_PROGRESS = {
     "service_gap": lambda a: f"Analysing service gaps for {a.get('service_path', 'service')} in {a.get('place_name', 'area')}…",
     "cluster_points": lambda a: f"Clustering {a.get('input_path','points').split('/')[-1].replace('.gpkg','')} ({a.get('method','dbscan').upper()})…",
     "spatial_autocorrelation": lambda a: f"Testing {a.get('value', 'values')} for clusters…",
+    "regression": lambda a: f"Fitting {a.get('dependent', 'values')} ({a.get('model', 'ols').upper()})…",
     "voronoi": lambda a: f"Generating Voronoi polygons from {a.get('input_path','points').split('/')[-1].replace('.gpkg','')}…",
     "terrain_profile": lambda a: f"Fetching elevation profile from {a.get('start_place','')} to {a.get('end_place','')}…",
 }

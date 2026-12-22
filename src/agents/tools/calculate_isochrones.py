@@ -20,13 +20,9 @@ class CalculateIsochronesArgs(BaseModel):
     road_detail: str = Field(
         "auto",
         description=(
-            "How much of the road network to download, by mode and time:\n"
-            "  'full'      all roads including residential, for walking, cycling "
-            "or drives up to 15 min\n"
-            "  'major'     motorway, trunk, primary, secondary, for drives of 15 to "
-            "60 min and for logistics\n"
-            "  'motorway'  motorway and trunk only, for drives over 60 min\n"
-            "  'auto'      decided from travel_mode and time_minutes, safe when unsure"
+            "Roads to download: 'full' has residential roads, for walking, cycling or "
+            "drives up to 15 min, 'major' for drives of 15 to 60 min, 'motorway' for over "
+            "60 min, 'auto' decides from travel_mode and time_minutes."
         ),
     )
     output_filename: Optional[str] = Field(
