@@ -225,7 +225,7 @@ The same header names the map `asset_readings` answers about, so a question abou
 
 ## Tool catalogue
 
-42 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
+43 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
 their modules from disk for every manifest or execution request. `GET /tools` gives the
 available catalogue for this installation. A module whose dependencies are
 missing is omitted and logged. For example, `pyqgis_api` requires the QGIS
@@ -235,7 +235,7 @@ The tool categories are:
 
 **Data acquisition**: `geocode_place` (geokode, then Natural Earth populated places), `batch_geocode`, `get_admin_boundary`, `download_natural_earth_dataset`, `download_osm_data` (refuses a place boundary over 50 km², `radius_m` searches around its centre instead), `download_population_grid`, `query_elevation`.
 
-**Vector analysis**: `buffer_clip_dissolve`, `clip_layer`, `spatial_join`, `aggregate_by_region`, `cluster_points`, `voronoi`, `find_nearest`, `compare_layers`.
+**Vector analysis**: `buffer_clip_dissolve`, `clip_layer`, `spatial_join`, `aggregate_by_region`, `cluster_points`, `spatial_autocorrelation` (Moran's I, LISA and Getis-Ord Gi* of a column, computed by geodukt), `voronoi`, `find_nearest`, `compare_layers`.
 
 **Routing and accessibility**: `compute_route` (itinera where its extract covers both ends, public Valhalla otherwise), `calculate_isochrones` and `trade_area` (itinera where its extract covers the point, public Valhalla or a downloaded walk/cycle network otherwise; `trade_area` is one travel-time catchment per candidate site, with the population, competitors, anchors and census figures inside it), `service_gap`, `score_sites`.
 

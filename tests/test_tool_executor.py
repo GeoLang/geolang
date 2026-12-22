@@ -424,6 +424,7 @@ def test_a_call_naming_no_map_binds_none(monkeypatch):
         ("list_tilesets", [TILETOPIA_READ_SCOPE]),
         ("query_elements", [TILETOPIA_READ_SCOPE]),
         ("run_workflow", [GEODUKT_RUN_SCOPE]),
+        ("spatial_autocorrelation", [GEODUKT_RUN_SCOPE]),
         ("probe", []),
     ],
 )

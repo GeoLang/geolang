@@ -333,3 +333,48 @@ def test_neighbouring_countries_get_different_colours():
         f"no topological colouring, called {[n for n, _ in res.tool_calls]}"
     )
     assert shades_by(res, "color_id"), f"the result was not shaded by color_id: {res.ui_spec}"
+
+
+EDUCATION_LAYER = "education_by_county"
+
+
+def upload_education_grid() -> None:
+    features = [
+        {
+            "type": "Feature",
+            "geometry": {
+                "type": "Point",
+                "coordinates": [-84 + column * 0.2, 32 + row * 0.2],
+            },
+            "properties": {
+                "county": f"County {row}-{column}",
+                "education": 40 + row + column if row < 3 and column < 3 else 10 + (row * column) % 4,
+            },
+        }
+        for row in range(8)
+        for column in range(8)
+    ]
+    response = httpx.post(
+        f"{GEOLANG}/upload",
+        headers=auth_headers(),
+        files={
+            "file": (
+                f"{EDUCATION_LAYER}.geojson",
+                json.dumps({"type": "FeatureCollection", "features": features}).encode(),
+                "application/geo+json",
+            )
+        },
+        timeout=60,
+    )
+    response.raise_for_status()
+
+
+def test_clusters_of_a_value_are_not_clusters_of_points():
+    upload_education_grid()
+    res = run_prompt(f"In {EDUCATION_LAYER}, where are clusters of high education?")
+    calls = [parse_args(args) for args in res.calls("spatial_autocorrelation")]
+    assert calls, f"spatial_autocorrelation not called; called {[n for n, _ in res.tool_calls]}"
+    assert any(
+        call.get("value") == "education" and call.get("method") != "morans_i" for call in calls
+    ), calls
+    assert not res.calls("cluster_points")

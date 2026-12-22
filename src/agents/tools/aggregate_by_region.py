@@ -52,9 +52,7 @@ def aggregate_by_region(
     Count, sum, or average a numeric column of point or polygon features per
     region, such as population by district or hospitals per county.
 
-    Returns a polygon GPKG carrying the aggregate as an attribute of each
-    region, which the Feature Info panel (Inspect on the toolbar) shows on
-    click. Call emit_ui_spec after with ui_type='map'.
+    Returns a polygon GPKG with the aggregate as a column.
     """
     import os
 

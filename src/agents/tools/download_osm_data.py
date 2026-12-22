@@ -153,8 +153,8 @@ def download_osm_data(
 ) -> str:
     """
     Download OpenStreetMap data for a place and save it as a GeoPackage.
-    Returns the output path and feature count. Use this whenever the user asks
-    for real-world data like buildings, roads, amenities, parks, or shops.
+    Use this whenever the user asks for real-world data like buildings, roads,
+    amenities, parks, or shops.
     """
 
     import osmnx as ox

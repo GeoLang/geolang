@@ -44,9 +44,7 @@ def calculate_isochrones(
 ) -> str:
     """
     Walk, cycle, or drive time isochrones (catchment areas) around a location,
-    over the platform's itinera engine where the loaded OSM extract covers the
-    point, and OpenStreetMap otherwise: Valhalla for driving, a downloaded road
-    network for walking and cycling. Returns one polygon per time threshold.
+    one polygon per time threshold.
     """
 
     import geopandas as gpd

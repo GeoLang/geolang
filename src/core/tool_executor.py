@@ -69,6 +69,7 @@ TOOL_SCOPES = {
     "list_tilesets": (TILETOPIA_READ_SCOPE,),
     "query_elements": (TILETOPIA_READ_SCOPE,),
     "run_workflow": (GEODUKT_RUN_SCOPE,),
+    "spatial_autocorrelation": (GEODUKT_RUN_SCOPE,),
     "asset_readings": (AGORA_READ_SCOPE,),
 }
 

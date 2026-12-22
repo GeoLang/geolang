@@ -8,7 +8,7 @@ class ClusterPointsArgs(BaseModel):
     input_path: str = Field(
         ...,
         description=(
-            "Point layer to cluster. A filename in outputs/ or user_data/, not a path."
+            "Point layer filename in outputs/ or user_data/, not a path."
         ),
     )
     method: str = Field(
@@ -26,8 +26,7 @@ class ClusterPointsArgs(BaseModel):
     eps_km: float = Field(
         0.5,
         description=(
-            "dbscan only: greatest distance in km between two points of one cluster. "
-            "Smaller is tighter."
+            "dbscan only: greatest distance in km between two points of one cluster."
         ),
     )
     min_samples: int = Field(
@@ -52,10 +51,8 @@ def cluster_points(
     output_filename: str = None,
 ) -> str:
     """
-    Cluster a point layer with DBSCAN or k-means, to find hotspots or group
-    locations into zones. Saves the points with a 'cluster_id' column as one
-    GPKG and the cluster hull polygons as another.
-    Call emit_ui_spec after with both layers.
+    Group points that are close together with DBSCAN or k-means. Saves the
+    points with a 'cluster_id' column and the cluster hulls as two layers.
     """
     import os
     import re

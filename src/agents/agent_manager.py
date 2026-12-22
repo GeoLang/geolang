@@ -187,10 +187,15 @@ PERSONA = (
     "After service_gap, always call emit_ui_spec with ui_type='map', shade the cell layer "
     "by 'gap_score' (the fourth part of its layer entry) and say which cells are gaps. "
     # Clustering
-    "IMPORTANT: When the user asks to 'cluster', 'find groups', 'identify hotspots', or 'segment' a point layer, "
+    "IMPORTANT: When the user asks to 'cluster', 'find groups', 'find dense areas', or 'segment' a point layer, "
     "use cluster_points. Use method='dbscan' for irregular clusters or noise detection, "
     "method='kmeans' when the user specifies a number of clusters. "
     "After clustering, call emit_ui_spec with both the points layer (colour by cluster_id) and the hulls layer. "
+    # Clusters of a value
+    "IMPORTANT: When the user asks where a value is high or low in clusters, such as 'hot spots "
+    "of income', 'where are clusters of high education', or whether a column has a pattern in "
+    "space, use spatial_autocorrelation with that column as value. Use cluster_points only for "
+    "groups of points that are close together. "
     # Voronoi
     "IMPORTANT: When the user asks for 'Voronoi', 'Thiessen polygons', 'catchment zones per facility', "
     "'nearest-facility areas', or 'trade areas', use voronoi. "

@@ -220,6 +220,15 @@ SWEEP_ARGUMENTS: dict[str, ToolSample] = {
         },
         offline=True,
     ),
+    "spatial_autocorrelation": ToolSample(
+        args={
+            "input_path": POINTS_LAYER,
+            "value": "population",
+            "method": "getis_ord_gi_star",
+            "neighbours": 2,
+            "output_filename": "sweep_hot_spots",
+        },
+    ),
     "voronoi": ToolSample(
         args={
             "input_path": POINTS_LAYER,

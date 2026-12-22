@@ -123,6 +123,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pyogrio.read_info` instead of reading every row, which `rows=0` still did.
 
 ### Added
+- 2026-12-22: `spatial_autocorrelation` finds hot spots, clusters and outliers of a
+  number column, or tests it with Moran's I. geodukt's `POST /statistics` computes it.
 - 2026-11-05: `query_elements`, a tool over tiletopia's element API for IFC
   models: property keys, list with a filter, search, aggregate with group-by, and
   one element's properties. Answers are bounded and report what they left out,

@@ -94,8 +94,7 @@ def service_gap(
 
     Grids the study area and classifies each cell: SERVED within
     service_radius_km of a facility, UNDERSERVED 1 to 3x the radius, GAP
-    beyond 3x. Returns a polygon GPKG, one row per cell.
-    Call emit_ui_spec after with ui_type='map'.
+    beyond 3x.
     """
 
     import geopandas as gpd
