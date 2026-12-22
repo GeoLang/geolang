@@ -9,6 +9,7 @@ SHAPEFILE_FIRST_BYTES = bytes.fromhex("0000270a")
 LAYER_FILE_SUFFIXES = (*DRIVER_BY_SUFFIX, SHAPEFILE_SUFFIX)
 RASTER_DRIVER = "GTiff"
 RASTER_FILE_SUFFIXES = (".tif", ".tiff")
+ATTRIBUTION_COLUMN = "ptolemy_attribution"
 
 
 def single_driver_source(path) -> str:
@@ -32,6 +33,21 @@ def read_layer_file(path, **read_options):
     import geopandas as gpd
 
     return gpd.read_file(single_driver_source(path), **read_options)
+
+
+def write_derived_layer(frame, path, source_layers) -> None:
+    credits = [
+        credit
+        for layer in source_layers
+        if layer is not None and ATTRIBUTION_COLUMN in layer.columns
+        for credits_of_row in layer[ATTRIBUTION_COLUMN].dropna().unique()
+        for credit in credits_of_row.split("\n")
+    ]
+    # joins in geopandas rename the column when both layers have it
+    frame = frame.drop(columns=[c for c in frame.columns if ATTRIBUTION_COLUMN in c])
+    if credits:
+        frame[ATTRIBUTION_COLUMN] = "\n".join(dict.fromkeys(credits))
+    frame.to_file(path, driver="GPKG")
 
 
 def open_raster_file(path):

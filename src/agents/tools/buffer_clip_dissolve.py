@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional
 from src.core.geodesic import metric_crs_centred_on
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 WGS84 = "EPSG:4326"
@@ -90,6 +90,8 @@ def buffer_clip_dissolve(
     if clipped.empty:
         return f"❌ No features found within {buffer_km}km of [{center_lon}, {center_lat}]"
 
+    clipped_features = clipped
+
     # Optional dissolve
     if dissolve_field and dissolve_field in clipped.columns:
         clipped = clipped.dissolve(by=dissolve_field).reset_index()
@@ -103,7 +105,7 @@ def buffer_clip_dissolve(
 
     # Reproject back to WGS84 and save
     clipped = clipped.to_crs(WGS84)
-    clipped.to_file(output_path, driver="GPKG")
+    write_derived_layer(clipped, output_path, [clipped_features])
 
     return (
         f"✅ Done!\n"

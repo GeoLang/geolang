@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -154,7 +154,7 @@ def cluster_points(
     hull_out = tool_output_path("output_filename", f"{hull_filename}.gpkg")
     if hull_rows:
         hull_gdf = gpd.GeoDataFrame(hull_rows, crs="EPSG:4326")
-        hull_gdf.to_file(hull_out, driver="GPKG")
+        write_derived_layer(hull_gdf, hull_out, [gdf])
         hull_note = f" Cluster hulls saved to outputs/{hull_filename}.gpkg."
     else:
         hull_note = ""

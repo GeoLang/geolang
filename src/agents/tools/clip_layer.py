@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -51,7 +51,7 @@ def clip_layer(input_path: str, clip_path: str, output_filename: str) -> str:
     if output_filename.lower().endswith(".gpkg"):
         output_filename = output_filename[:-5]
     output_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
-    clipped.to_file(output_path, driver="GPKG")
+    write_derived_layer(clipped, output_path, [gdf, clip_gdf])
 
     return (
         f"Clipped {len(clipped)} of {len(gdf)} features. "

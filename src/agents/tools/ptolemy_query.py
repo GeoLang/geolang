@@ -7,6 +7,7 @@ so downstream tools and emit_ui_spec can use them.
 """
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.layer_files import ATTRIBUTION_COLUMN
 from src.core.utils import tool_output_path
 
 
@@ -43,9 +44,6 @@ class PtolemyQueryArgs(BaseModel):
     output_filename: Optional[str] = Field(
         None, description="Output name, no extension."
     )
-
-
-ATTRIBUTION_COLUMN = "ptolemy_attribution"
 
 
 def _attribution_properties(api: str, branch_id: str, headers: dict) -> dict[str, str]:

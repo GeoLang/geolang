@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -87,6 +87,7 @@ def voronoi(
     gdf_m = gdf.to_crs(metric_crs)
 
     # Load or build clip boundary
+    bnd_gdf = None
     if boundary_path:
         bnd_full = tool_input_path("boundary_path", boundary_path)
         bnd_gdf = read_layer_file(bnd_full).to_crs(metric_crs)
@@ -161,7 +162,7 @@ def voronoi(
         output_filename = output_filename[:-5]
 
     out_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
-    out_gdf.to_file(out_path, driver="GPKG")
+    write_derived_layer(out_gdf, out_path, [gdf, bnd_gdf])
 
     bnd_note = (
         f" Clipped to '{os.path.basename(boundary_path)}'."

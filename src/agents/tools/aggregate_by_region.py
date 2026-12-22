@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Literal, Optional
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -165,7 +165,7 @@ def aggregate_by_region(
     output_path = tool_output_path(
         "output_filename", f"{output_filename}.gpkg"
     )
-    out_gdf.to_file(output_path, driver="GPKG")
+    write_derived_layer(out_gdf, output_path, [gdf_reg, gdf_feat])
 
     # Summary for response
     n_regions = len(out_gdf)

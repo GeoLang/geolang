@@ -6,7 +6,7 @@ from src.core.geodesic import (
     metric_crs_centred_on,
     percent_covered,
 )
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.place_lookup import geocode, place_not_found
 from src.core.utils import tool_input_path, tool_output_path
 
@@ -167,6 +167,7 @@ def assess_environmental_risk(
     lat, lon = round(lat, 4), round(lon, 4)
 
     # Build analysis area
+    area_gdf = None
     if polygon_path:
         poly_file = tool_input_path("polygon_path", polygon_path)
         area_gdf = read_layer_file(poly_file)
@@ -402,7 +403,7 @@ def assess_environmental_risk(
     output_path = tool_output_path(
         "output_filename", f"{output_filename}.gpkg"
     )
-    summary_gdf.to_file(output_path, driver="GPKG")
+    write_derived_layer(summary_gdf, output_path, [area_gdf])
 
     def score_text(score, label):
         return "not measured" if score is None else f"{score}/10 ({label})"

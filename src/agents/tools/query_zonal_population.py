@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 from ._population import WORLDPOP_SOURCE, population_inside
@@ -105,7 +105,7 @@ def query_zonal_population(
     output_path = tool_output_path(
         "output_filename", f"{output_filename}.gpkg"
     )
-    results.to_file(output_path, driver="GPKG")
+    write_derived_layer(results, output_path, [gdf])
 
     return (
         f"Population within {place_name} ({source}): total {total:,} people. "

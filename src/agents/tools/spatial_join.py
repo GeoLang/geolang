@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -106,7 +106,7 @@ def spatial_join(
     output_path = tool_output_path(
         "output_filename", f"{output_filename}.gpkg"
     )
-    joined.to_file(output_path, driver="GPKG")
+    write_derived_layer(joined, output_path, [gdf_pts, gdf_poly])
 
     n_total = len(gdf_pts)
     poly_cols = [c for c in gdf_poly.columns if c != "geometry"][:5]

@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -108,8 +108,10 @@ def find_nearest(
         output_filename = f"{origins_stem}_near_{targets_stem}"
     if output_filename.lower().endswith(".gpkg"):
         output_filename = output_filename[:-5]
-    result.to_file(
-        tool_output_path("output_filename", f"{output_filename}.gpkg"), driver="GPKG"
+    write_derived_layer(
+        result,
+        tool_output_path("output_filename", f"{output_filename}.gpkg"),
+        [origins, targets],
     )
 
     matched_origins = len(set(matched_rows))

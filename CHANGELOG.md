@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 2026-12-22: files `ptolemy_query` writes have the dataset's credit line in a
   `ptolemy_attribution` column, which the viewer shows on the map. A dataset with no
   credit line adds no column, and an export whose credit cannot be read fails.
+- 2026-12-22: tools that combine layers or build new rows from them write the credits of
+  every input layer to `ptolemy_attribution`, one per line. `trade_area`, `score_sites`,
+  `aggregate_by_region` and `compare_layers` lost them, `spatial_join` and `find_nearest`
+  renamed the column. QGIS and geodukt workflows do not write it.
 
 ### Fixed
 - 2026-12-22: `trade_area` and `score_sites` named the sites of an uploaded table

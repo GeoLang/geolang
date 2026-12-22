@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional
 from src.core.geodesic import geodesic_area_km2
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -118,9 +118,10 @@ def compare_layers(
             crs="EPSG:4326",
         )
         _fname_inter = f"{output_filename}_intersection"
-        _gdf_inter.to_file(
+        write_derived_layer(
+            _gdf_inter,
             tool_output_path("output_filename", f"{_fname_inter}.gpkg"),
-            driver="GPKG",
+            [gdf_a, gdf_b],
         )
         saved.append(f"outputs/{_fname_inter}.gpkg")
 
@@ -136,9 +137,10 @@ def compare_layers(
             crs="EPSG:4326",
         )
         _fname_only_a = f"{output_filename}_only_a"
-        _gdf_only_a.to_file(
+        write_derived_layer(
+            _gdf_only_a,
             tool_output_path("output_filename", f"{_fname_only_a}.gpkg"),
-            driver="GPKG",
+            [gdf_a, gdf_b],
         )
         saved.append(f"outputs/{_fname_only_a}.gpkg")
 
@@ -154,9 +156,10 @@ def compare_layers(
             crs="EPSG:4326",
         )
         _fname_only_b = f"{output_filename}_only_b"
-        _gdf_only_b.to_file(
+        write_derived_layer(
+            _gdf_only_b,
             tool_output_path("output_filename", f"{_fname_only_b}.gpkg"),
-            driver="GPKG",
+            [gdf_a, gdf_b],
         )
         saved.append(f"outputs/{_fname_only_b}.gpkg")
 

@@ -2,10 +2,14 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from src.core.layer_files import read_layer_file
 from src.core.place_lookup import GeocoderUnavailable, geocode_batch
 from src.core.utils import tool_input_path
+
+if TYPE_CHECKING:
+    from geopandas import GeoDataFrame
 
 COORDINATE_PAIR = re.compile(r"^\s*(-?\d+\.?\d*)[,\s]+(-?\d+\.?\d*)\s*$")
 
@@ -22,6 +26,7 @@ SAME_PLACE_DECIMALS = 5
 class ResolvedSites:
     sites: list[dict]
     names_without_position: list[str] = field(default_factory=list)
+    layer: "GeoDataFrame | None" = None
 
     def left_out_column(self) -> str:
         return json.dumps(self.names_without_position)
@@ -124,4 +129,4 @@ def _sites_from_layer(sites_path: str, name_column: str | None) -> ResolvedSites
         resolved.append(site)
     if not resolved:
         return f"No site has a geometry in {sites_path}."
-    return ResolvedSites(resolved, names_without_position)
+    return ResolvedSites(resolved, names_without_position, layer=frame)

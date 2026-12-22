@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional
 from src.core.geodesic import circle_around, percent_covered
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 from ._isochrones import isochrone_polygons
@@ -413,7 +413,7 @@ def score_sites(
     if output_filename.lower().endswith(".gpkg"):
         output_filename = output_filename[:-5]
     output_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
-    gdf.to_file(output_path, driver="GPKG")
+    write_derived_layer(gdf, output_path, [resolved_sites.layer, competitor_frame])
 
     weights_used = ", ".join(
         f"{criterion} {weight:g}" for criterion, weight in weight_by_criterion.items()

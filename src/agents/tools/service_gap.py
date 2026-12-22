@@ -2,7 +2,7 @@ from pydantic import BaseModel, Field
 from typing import Optional
 from src.core.geodesic import circle_around
 from src.core.layer_files import open_raster_file
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import (
     population_raster_path,
@@ -111,6 +111,7 @@ def service_gap(
         )
 
     # ── Study area ──────────────────────────────────────────────────────────
+    bnd_gdf = None
     if boundary_path:
         bnd_full = tool_input_path("boundary_path", boundary_path)
         bnd_gdf = read_layer_file(bnd_full).to_crs("EPSG:4326")
@@ -332,7 +333,7 @@ def service_gap(
     output_path = tool_output_path(
         "output_filename", f"{output_filename}.gpkg"
     )
-    out_gdf.to_file(output_path, driver="GPKG")
+    write_derived_layer(out_gdf, output_path, [bnd_gdf, gdf_svc])
 
     # ── Summary ─────────────────────────────────────────────────────────────
     total_cells = len(out_gdf)

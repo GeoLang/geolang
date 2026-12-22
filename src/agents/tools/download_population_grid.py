@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional
 from src.core.geodesic import circle_around
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, write_derived_layer
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import (
     caller_outputs_dir,
@@ -159,7 +159,7 @@ def download_population_grid(
     output_path = tool_output_path(
         "output_filename", f"{output_filename}.gpkg"
     )
-    gdf.to_file(output_path, driver="GPKG")
+    write_derived_layer(gdf, output_path, [clip_gdf])
 
     if pop_total is not None:
         pop_str = f"{int(pop_total):,}"
