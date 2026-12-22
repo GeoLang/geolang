@@ -9,13 +9,22 @@ choices and artifact validity, never on exact phrasing.
 import json
 import os
 import re
+import uuid
 from pathlib import Path
 
 import httpx
 import pytest
 
+from evals import platform_token
 from evals.platform_token import auth_headers
-from evals.runner import run_events, sibyl_refuses_the_token
+from evals.runner import (
+    active_session_id,
+    delete_sessions,
+    restore_session,
+    run_events,
+    sibyl_refuses_the_token,
+    start_eval_session,
+)
 from src.agents.agent_manager import PERSONA
 from src.api.viewer_state import run_fields
 from src.core.tool_failures import is_tool_failure
@@ -63,6 +72,19 @@ pytestmark = pytest.mark.skipif(
         "server), or no token for sibyl"
     ),
 )
+
+
+@pytest.fixture(autouse=True)
+def separate_user_and_session(monkeypatch, request):
+    # NL_EVAL_TOKEN and a stack with auth off have one user, so only the session is new there
+    monkeypatch.setattr(
+        platform_token, "SUBJECT", f"{platform_token.SUBJECT}-{uuid.uuid4().hex}"
+    )
+    previous_session = active_session_id()
+    session = start_eval_session(request.node.name)
+    yield
+    restore_session(previous_session)
+    delete_sessions([session])
 
 
 class RunResult:

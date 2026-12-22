@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `census.gpkg`, and from the GHS-POP raster outside them.
 - 2026-12-22: the site and risk tools read OSM features from a local extract when one is
   installed. Ten Toronto trade areas took 147 s through Overpass and take 4 s.
+- 2026-12-22: each test in `tests/test_nl_evals.py` runs as a new user in a new session.
+  They shared one conversation, its saved memories and the uploaded layers. With
+  `NL_EVAL_TOKEN` or auth off only the session is new.
 
 ## [0.2.0] - 2026-12-22
 

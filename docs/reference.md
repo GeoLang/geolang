@@ -89,6 +89,8 @@ The QGIS tool tests skip where the QGIS bindings are not importable.
 uv run --with pytest --with httpx python -m pytest tests/test_nl_evals.py -v
 ```
 
+Each test runs in a new sibyl session. With `PLATFORM_JWT_SECRET` it also runs as a new user, so it starts with no uploads or output files. With `NL_EVAL_TOKEN`, or with the gates off, every test has the same user and the files of earlier tests stay visible.
+
 The site selection prompts upload a candidate sites CSV through `POST /upload` first, so that route has to accept the token the evals present.
 
 The evals and the eval runners below find their token in `NL_EVAL_TOKEN`, or mint one from `PLATFORM_JWT_SECRET`. With neither they send no token, which only works against a stack started with the gates off. `NL_EVAL_GEOLANG` and `NL_EVAL_SIBYL` override `http://localhost:8080` and `http://localhost:8090`. The viewer eval also uploads an IFC fixture to tiletopia at `NL_EVAL_TILETOPIA`, `http://localhost:3100` by default, which needs a token with the editor role. A minted token carries it. See [`evals/viewer/README.md`](../evals/viewer/README.md).
