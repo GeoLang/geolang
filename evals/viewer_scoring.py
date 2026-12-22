@@ -43,7 +43,7 @@ class ViewerTask:
         self.args = dict(expect.get("args") or {})
         self.tolerance = dict(data.get("tolerance") or {})
         self.snapshot = dict(data.get("snapshot") or {})
-        if not self.action:
+        if not self.action and self.tool == VIEWER_CONTROL_TOOL:
             raise ValueError(f"task {self.id} expects no action")
         if self.action == RUN_ACTION and not self.name:
             raise ValueError(f"task {self.id} runs an action with no name")
@@ -58,6 +58,8 @@ class ViewerTask:
     @property
     def target(self) -> str:
         """What the model has to call, as one string for a check name."""
+        if not self.action:
+            return self.tool
         return f"{self.action} {self.name}" if self.name else self.action
 
     def __repr__(self):
@@ -182,7 +184,8 @@ def _unwrap_singleton(want, got):
 
 def score_call(task: ViewerTask, call: dict, groups) -> list:
     """The checks one viewer_control call earns against the task."""
-    hit = call_target(call) == task.target
+    # the runner passes only calls of the task's tool
+    hit = not task.action or call_target(call) == task.target
     checks = [
         Check(
             f"calls {task.target}",

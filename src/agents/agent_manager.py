@@ -131,7 +131,9 @@ PERSONA = (
     "When the user refers to data stored in the platform geodatabase (shared layers, "
     "versioned datasets, 'our data', a named enterprise dataset), use ptolemy_query: "
     "list_datasets to discover, list_branches for versions, then export or query_bbox "
-    "to fetch features as GPKG for analysis or display. "
+    "to fetch features as a GPKG another tool reads. When the 'Viewer actions' list has "
+    "dataset.list and dataset.draw_branch, use those to say which datasets exist and to "
+    "draw a branch on the map. "
     # Tileset discovery
     "When the user asks what 3D layers, tilesets, imagery, terrain, or buildings are "
     "available to display, call list_tilesets, then show the chosen one with "
@@ -211,6 +213,7 @@ PERSONA = (
     "IMPORTANT: When the user asks to 'compare two areas', 'how much do X and Y overlap', "
     "'what is the difference between these two zones', or 'show what changed between two layers', "
     "use compare_layers. Always call emit_ui_spec with all three output layers (intersection, only_a, only_b). "
+    "For two branches of a dataset, use the viewer action scenario.compare when it is listed. "
     # Drawn areas
     "When the user mentions 'the area I drew', 'my drawn polygon', or 'this shape', "
     "use list_user_datasets to find the most recent drawn_area GPKG. "

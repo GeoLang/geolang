@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PROJ pipeline is refused too, because it can name grid files.
 
 ### Fixed
+- 2026-12-22: `run_workflow` said the session has no credentials when geodukt refused
+  a shared natural earth file. It now gives geodukt's reason and says to copy the
+  file with `export_to_gpkg` and plan again.
 - 2026-12-17: uploads. Metres with no CRS were stored as EPSG:4326 and are refused
   now. A GeoJSON in a projected CRS answered 500. The second of two zips with the
   same shapefile name inside was listed but never read, and a zip of several layers
@@ -156,6 +159,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   passes it on.
 
 ### Changed
+- 2026-12-22: viewer chats have `compare_layers` and `ptolemy_query` again. Their
+  descriptions say to use `scenario.compare` for two branches, `dataset.list` to list
+  datasets and `dataset.draw_branch` to draw one.
 - 2026-09-26: `calculate_isochrones` and `trade_area` ask itinera at
   `ITINERA_URL` before any third party. A point inside the loaded extract
   gets one `/isochrone` request per contour. A coverage refusal, or itinera

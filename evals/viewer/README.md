@@ -13,7 +13,7 @@ cp tests/unit/fixtures/action-catalogue.json ../geolang/evals/viewer/catalogue.j
 
 Run the eval with `python -m evals.viewer_runner --repeat 3` from the geolang root. One run is a poor estimate of a score.
 
-A task scores `viewer_control` calls unless it has a top-level `tool` field. Then `expect.action` is that tool's `action` argument and `expect.args` are its other arguments.
+A task scores `viewer_control` calls unless it has a top-level `tool` field. Then `expect.action` is that tool's `action` argument, left out for a tool that has none, and `expect.args` are its other arguments.
 
 Tasks with `needs_eval_duplex = true` ask about `eval-duplex.ifc`. Before a live run that includes one, the runner calls `upload-eval-duplex.sh`. The script reuses a finished asset of that name the eval's token can read, or uploads the file and waits for tiling, then checks the asset has six doors. It reaches tiletopia at `NL_EVAL_TILETOPIA`, `http://localhost:3100` by default. Uploads need the editor role, so a token given in `NL_EVAL_TOKEN` must carry `"role": "editor"`. One minted from `PLATFORM_JWT_SECRET` does.
 

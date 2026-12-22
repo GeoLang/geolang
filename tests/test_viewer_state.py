@@ -131,6 +131,7 @@ def test_the_instructions_name_the_tool_call_and_the_read_answer():
 # ── tools a viewer action supersedes ─────────────────────────────────────
 
 TERRAIN_PROFILE = {"name": "analysis.terrain_profile", "description": "Read the ground"}
+CROSS_SECTION = {"name": "analysis.cross_section", "description": "Cut a section"}
 TRAVEL_TIME = {"name": "analysis.travel_time", "description": "Draw travel bands"}
 SCENARIO_COMPARE = {"name": "scenario.compare", "description": "Compare two branches"}
 DATASET_LIST = {"name": "dataset.list", "description": "List the datasets", "reads": True}
@@ -151,17 +152,21 @@ def test_a_catalogue_without_the_action_hides_nothing():
 
 
 def test_a_hidden_tool_is_named_with_the_actions_that_replace_it():
-    prompt = run_fields(_state(SCENARIO_COMPARE, DATASET_LIST, DRAW_BRANCH))["system_prompt"]
+    prompt = run_fields(_state(TERRAIN_PROFILE, CROSS_SECTION))["system_prompt"]
 
     assert (
-        "compare_layers is not offered here: where a rule above names it, run "
-        "scenario.compare with viewer_control instead."
+        "terrain_profile is not offered here: where a rule above names it, run "
+        "analysis.terrain_profile or analysis.cross_section with viewer_control instead."
     ) in prompt
-    assert (
-        "ptolemy_query is not offered here: where a rule above names it, run "
-        "dataset.list or dataset.draw_branch with viewer_control instead."
-    ) in prompt
-    assert "terrain_profile is not offered here" not in prompt
+    assert "calculate_isochrones is not offered here" not in prompt
+
+
+def test_comparing_layers_and_reading_the_geodatabase_stay_offered_beside_the_branch_actions():
+    fields = run_fields(_state(SCENARIO_COMPARE, DATASET_LIST, DRAW_BRANCH, TRAVEL_TIME))
+
+    assert fields["without_tools"] == ["calculate_isochrones"]
+    assert "compare_layers is not offered here" not in fields["system_prompt"]
+    assert "ptolemy_query is not offered here" not in fields["system_prompt"]
 
 
 # ── the state reaches the run ────────────────────────────────────────────

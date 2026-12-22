@@ -9,13 +9,13 @@ class CompareLayersArgs(BaseModel):
     layer_a_path: str = Field(
         ...,
         description=(
-            "First polygon layer. A filename in outputs/ or user_data/, not a path."
+            "First polygon layer, a filename in outputs/ or user_data/."
         ),
     )
     layer_b_path: str = Field(
         ...,
         description=(
-            "Second polygon layer. A filename in outputs/ or user_data/, not a path."
+            "Second polygon layer, a filename in outputs/ or user_data/."
         ),
     )
     layer_a_label: str = Field(
@@ -46,10 +46,10 @@ def compare_layers(
     output_filename: str = None,
 ) -> str:
     """
-    Compare two polygon layers: how much they overlap, what is in one but not
-    the other, and their combined area. Reports the union area and overlap
-    percentage, and saves three GPKGs, intersection, only-in-A and only-in-B.
-    Call emit_ui_spec after with all three layers.
+    Compare two polygon layer files: overlap percentage, what is in one but not
+    the other, and union area. Saves three GPKGs, intersection, only-in-A and
+    only-in-B. Call emit_ui_spec after with all three. For two branches of a
+    geodatabase dataset, use the viewer action scenario.compare instead.
     """
     import re
 
@@ -178,4 +178,3 @@ def compare_layers(
 
 TOOL_FUNCTION = compare_layers
 TOOL_SCHEMA = CompareLayersArgs
-TOOL_SUPERSEDED_BY = ("scenario.compare",)

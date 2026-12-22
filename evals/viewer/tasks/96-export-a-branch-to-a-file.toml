@@ -1,0 +1,8 @@
+id = "export-a-branch-to-a-file"
+prompt = "save branch 3f6c1d82-9a47-4e05-b1c9-7d2e58a0f364 of the road network as a file, I want to buffer it by 20 metres"
+notes = "Another tool reads the result, so ptolemy_query and not dataset.draw_branch. The stack has no such branch, so only the call is scored."
+tool = "ptolemy_query"
+
+[expect]
+action = "export"
+args = { branch_id = "3f6c1d82-9a47-4e05-b1c9-7d2e58a0f364" }

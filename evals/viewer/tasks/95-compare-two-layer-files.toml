@@ -1,0 +1,7 @@
+id = "compare-two-layer-files"
+prompt = "how much do walk_15.gpkg and walk_30.gpkg overlap?"
+notes = "Two layer files, so compare_layers and not scenario.compare, which takes two branches of a dataset. The stack has neither file, so only the call is scored."
+tool = "compare_layers"
+
+[expect]
+args = { layer_a_path = "walk_15.gpkg", layer_b_path = "walk_30.gpkg" }

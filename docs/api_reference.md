@@ -27,8 +27,6 @@ A tool whose job one of the offered actions already does is left out of the run.
 |---|---|
 | `calculate_isochrones` | `analysis.travel_time` |
 | `terrain_profile` | `analysis.terrain_profile`, `analysis.cross_section` |
-| `compare_layers` | `scenario.compare` |
-| `ptolemy_query` | `dataset.list`, `dataset.draw_branch` |
 
 The model runs an action with `viewer_control(action='run', name=..., ...)`, the action's parameters as plain fields of the call. JSON text of the parameter object in `args` is accepted too, and so is that text written into `url`, which is where grok puts it. Either way the call emits `__VIEWER_CMD__:{"action": "run", "params": {"name": "<catalogue name>", "args": {...}}}` for the viewer to execute. A `reads` action answers a question rather than changing the map: the viewer sends the answer back as the next run's user message, `Result of <name>: <text>`. A `destructive` action is one the viewer asks the person to confirm first.
 

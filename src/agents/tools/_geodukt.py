@@ -21,6 +21,9 @@ _PATH_ASSIGNMENT = re.compile(r'^(\s*path\s*=\s*)(["\'])(.*)\2(.*)$')
 # which cannot run: <why>"
 _REFUSED_OPERATION = re.compile(r"operation '([a-z0-9_]+)' which cannot run")
 
+# geodukt answers 403 both for this and for a caller without the editor role
+OUTSIDE_CALLER_DIRECTORY = "which is outside your own directory"
+
 # mirrors SUPPORTED_FORMATS in geodukt-io/src/formats.rs
 SUPPORTED_FORMATS = "csv, geojson, geopackage (gpkg), shapefile (shp)"
 

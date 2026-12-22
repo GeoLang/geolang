@@ -53,9 +53,9 @@ def ptolemy_query(
     output_filename: str = None,
 ) -> str:
     """
-    Query the Ptolemy geodatabase. Use this when the user refers to data stored
-    in the platform geodatabase, its shared versioned layers, and not for ad-hoc
-    downloads: download_osm_data and download_natural_earth_dataset serve those.
+    Save features of the platform geodatabase, its shared versioned layers, as a
+    file another tool reads, e.g. to buffer them. If the viewer offers them, use
+    dataset.list to list datasets for the user and dataset.draw_branch to draw one.
     """
     import os
 
@@ -216,4 +216,3 @@ def ptolemy_query(
 
 TOOL_FUNCTION = ptolemy_query
 TOOL_SCHEMA = PtolemyQueryArgs
-TOOL_SUPERSEDED_BY = ("dataset.list", "dataset.draw_branch")

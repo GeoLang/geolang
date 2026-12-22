@@ -16,6 +16,7 @@ from src.core.planned_manifests import manifest_was_approved, manifest_was_plann
 from src.core.user_token import service_headers
 
 from ._geodukt import (
+    OUTSIDE_CALLER_DIRECTORY,
     confine_manifest,
     error_detail,
     geodukt_url,
@@ -98,6 +99,15 @@ def run_workflow(manifest_toml: str) -> str:
     # carries the per-step detail; a rejected manifest answers {"kind","message"}
     # and never ran a step
     is_record = isinstance(record, dict) and "status" in record
+    if resp.status_code == 403 and OUTSIDE_CALLER_DIRECTORY in error_detail(resp):
+        return (
+            f"ERROR: geodukt did not run the workflow: {error_detail(resp)}. It "
+            "reads only the user's own outputs and user_data here, so a shared "
+            "natural earth set has to be copied first. Call export_to_gpkg with "
+            "that file as dataset_path, then plan_workflow with the copy as the "
+            "source and format gpkg, and tell the user the new plan needs their "
+            "approval."
+        )
     # a session with no credentials cannot execute. Say so as an instruction: a
     # bare 401 sends the model looking for another way to do the job, and it
     # finds sql_query and the raw geopandas tools, which is the opposite of the

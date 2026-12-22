@@ -274,7 +274,7 @@ def test_every_task_names_an_action_the_viewer_offers():
     tasks = load_tasks(TASKS_DIR)
     catalogue_names = {entry["name"] for entry in CATALOGUE}
 
-    assert len(tasks) == 93
+    assert len(tasks) == 95
     assert all(t.prompt and t.notes for t in tasks)
     for task in tasks:
         if task.tool != VIEWER_CONTROL_TOOL:
@@ -404,6 +404,20 @@ def test_a_task_naming_another_tool_reports_that_tool_as_missing():
 
     assert result.score == 0.0
     assert result.failures[0].detail == "no query_elements call"
+
+
+def test_a_task_for_a_tool_with_no_action_argument_scores_its_arguments():
+    by_id = {task.id: task for task in load_tasks(TASKS_DIR)}
+    task = by_id["compare-two-layer-files"]
+
+    missing = score_calls(task, [], SNAPSHOT)
+    wrong_file = score_calls(
+        task, [{"layer_a_path": "walk_15.gpkg", "layer_b_path": "drive_30.gpkg"}], SNAPSHOT
+    )
+
+    assert score_calls(task, [dict(task.args)], SNAPSHOT).score == 1.0
+    assert missing.failures[0].name == "calls compare_layers"
+    assert [check.name for check in wrong_file.failures] == ["layer_b_path = walk_30.gpkg"]
 
 
 def test_a_call_whose_arguments_will_not_parse_is_dropped():
