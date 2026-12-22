@@ -4,7 +4,7 @@ from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_input_path_or_none, tool_output_path
 
 from ._isochrones import isochrone_polygons
-from ._osm_features import osm_features_inside
+from ._osm_features import osm_features_around
 from ._osm_tags import (
     OSM_TAG_MAP,
     features_matching_tags,
@@ -38,8 +38,8 @@ class TradeAreaArgs(BaseModel):
     name_column: Optional[str] = Field(
         None,
         description=(
-            "Column of sites_path holding each site's name. Tries name, site, label "
-            "and address when omitted."
+            "Column of sites_path holding each site's name. Tries name, site, site name, "
+            "label and address when omitted."
         ),
     )
     travel_mode: TravelMode = "driving"
@@ -153,9 +153,9 @@ def trade_area(
     import geopandas as gpd
     import pandas as pd
 
-    site_list = resolve_sites(sites, sites_path, name_column)
-    if isinstance(site_list, str):
-        return site_list
+    resolved_sites = resolve_sites(sites, sites_path, name_column)
+    if isinstance(resolved_sites, str):
+        return resolved_sites
 
     anchor_categories = [
         part.strip().lower() for part in anchors.split(",") if part.strip()
@@ -245,7 +245,7 @@ def trade_area(
 
     bands = []
     skipped = []
-    for site in site_list:
+    for site in resolved_sites.sites:
         rings = isochrone_polygons(
             site["lat"], site["lon"], travel_mode, [minutes], "auto"
         )
@@ -269,14 +269,10 @@ def trade_area(
     osm_features = None
     overpass_note = ""
     if query_tags:
-        # one Overpass call for every trade area at once, counted per band below
-        search_area = (
-            gpd.GeoSeries([band["geometry"] for _, band in bands], crs="EPSG:4326")
-            .union_all()
-            .convex_hull
-        )
         try:
-            osm_features = osm_features_inside(search_area, query_tags)
+            osm_features = osm_features_around(
+                [band["geometry"] for _, band in bands], query_tags
+            )
         except Exception as error:
             overpass_note = (
                 f" Overpass failed ({error}), so the counts taken from OSM are empty."
@@ -396,7 +392,7 @@ def trade_area(
         "'population' as the fourth part of the layer entry: "
         f"'Trade areas|outputs/{output_filename}.gpkg|#ff6b35|population'."
     )
-    return "\n".join([summary, ""] + table + ["", closing])
+    return "\n".join([summary, *resolved_sites.notes(), ""] + table + ["", closing])
 
 
 TOOL_FUNCTION = trade_area

@@ -4,7 +4,7 @@ from src.core.geodesic import circle_around, percent_covered
 from src.core.layer_files import read_layer_file
 from src.core.utils import tool_input_path, tool_output_path
 
-from ._osm_features import osm_features_inside
+from ._osm_features import osm_features_around
 from ._osm_tags import features_matching_tags, merge_tags, tags_for_category
 from ._population import population_inside
 from ._sites import resolve_sites
@@ -31,8 +31,8 @@ class ScoreSitesArgs(BaseModel):
     name_column: Optional[str] = Field(
         None,
         description=(
-            "Column of sites_path holding each site's name. Tries name, site, label "
-            "and address when omitted."
+            "Column of sites_path holding each site's name. Tries name, site, site name, "
+            "label and address when omitted."
         ),
     )
     criteria: str = Field(
@@ -120,7 +120,6 @@ def score_sites(
     """
 
     import requests
-    import osmnx as ox
     import geopandas as gpd
     import numpy as np
     from shapely.geometry import Point
@@ -131,9 +130,10 @@ def score_sites(
             "(your own layer), not both."
         )
 
-    site_list = resolve_sites(sites, sites_path, name_column)
-    if isinstance(site_list, str):
-        return site_list
+    resolved_sites = resolve_sites(sites, sites_path, name_column)
+    if isinstance(resolved_sites, str):
+        return resolved_sites
+    site_list = resolved_sites.sites
     if len(site_list) < 2:
         return "Provide at least 2 site names, separated by semicolons (;)."
 
@@ -163,13 +163,7 @@ def score_sites(
     else:
         weight_vals = [1.0] * len(criteria_list)
 
-    # Evaluate criteria per site — batch OSM queries where possible
     raw_scores = {c: [] for c in criteria_list}
-    osm_criteria = {"amenities", "transport", "green_space", "competition"}
-    needs_osm = bool(osm_criteria & set(criteria_list))
-
-    ox.settings.timeout = 30
-    ox.settings.overpass_rate_limit = False
 
     competition_tags = None
     if "competition" in criteria_list and competition_type:
@@ -211,31 +205,32 @@ def score_sites(
             except Exception:
                 pass
 
-    overpass_failures = []
-    for site_index, site in enumerate(site_list):
-        lat, lon = site["lat"], site["lon"]
-        site_circle = circle_around(lon, lat, SITE_RADIUS_M)
+    tag_groups = []
+    if "amenities" in criteria_list:
+        tag_groups.append(AMENITY_TAGS)
+    if "transport" in criteria_list:
+        tag_groups.append(TRANSPORT_TAGS)
+    if "green_space" in criteria_list:
+        tag_groups.append(GREEN_SPACE_TAGS)
+    if competition_tags:
+        tag_groups.append(competition_tags)
 
-        # Batch all OSM data in a single Overpass query
+    site_circles = [
+        circle_around(site["lon"], site["lat"], SITE_RADIUS_M) for site in site_list
+    ]
+    all_osm_features = None
+    overpass_failures = []
+    if tag_groups:
+        try:
+            all_osm_features = osm_features_around(site_circles, merge_tags(tag_groups))
+        except Exception as error:
+            overpass_failures.append(f"Overpass failed: {error}")
+
+    for site_index, (site, site_circle) in enumerate(zip(site_list, site_circles)):
+        lat, lon = site["lat"], site["lon"]
         osm_features = None
-        if needs_osm:
-            tag_groups = []
-            if "amenities" in criteria_list:
-                tag_groups.append(AMENITY_TAGS)
-            if "transport" in criteria_list:
-                tag_groups.append(TRANSPORT_TAGS)
-            if "green_space" in criteria_list:
-                tag_groups.append(GREEN_SPACE_TAGS)
-            if competition_tags:
-                tag_groups.append(competition_tags)
-            tags = merge_tags(tag_groups)
-            if tags:
-                try:
-                    osm_features = osm_features_inside(site_circle, tags)
-                except Exception as error:
-                    overpass_failures.append(
-                        f"Overpass failed for {site['name']}: {error}"
-                    )
+        if all_osm_features is not None:
+            osm_features = all_osm_features[all_osm_features.intersects(site_circle)]
 
         for criterion in criteria_list:
             score = None
@@ -378,9 +373,10 @@ def score_sites(
         line += f" ({', '.join(details)})"
         parts.append(line)
 
-    if missing_notes:
+    notes = [*resolved_sites.notes(), *missing_notes]
+    if notes:
         parts.append("")
-        parts.extend(missing_notes)
+        parts.extend(notes)
 
     # Centre point
     mid_lon = np.mean([r["lon"] for r in rows])

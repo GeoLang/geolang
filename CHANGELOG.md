@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- 2026-12-22: `trade_area` and `score_sites` named the sites of an uploaded table
+  "site 1", "site 2" when its column was `Site` or `Address`, and dropped a row with no
+  coordinates without a word. Names are matched without case, and the reply lists the
+  rows left out and the sites listed twice at one place.
+- 2026-12-22: `score_sites` sent one Overpass query per site and left out competition,
+  transport and amenities for every site when one failed. It sends one query for all of
+  them, and a query refused at capacity is sent again.
+
+### Changed
+- 2026-12-22: the site and risk tools read OSM features from a local extract when one is
+  installed. Ten Toronto trade areas took 147 s through Overpass and take 4 s.
+
 ## [0.2.0] - 2026-12-22
 
 ### Security

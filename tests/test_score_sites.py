@@ -3,7 +3,6 @@ from types import SimpleNamespace
 
 import geopandas as gpd
 import numpy as np
-import pandas as pd
 import pyproj
 import pytest
 from osmnx._errors import InsufficientResponseError
@@ -22,14 +21,17 @@ NO_MATCH = InsufficientResponseError(
 )
 
 
-def fake_osmnx(around_south_site, around_north_site):
+def fake_osmnx(answer):
+    polygons = []
+
     def features_from_polygon(polygon, tags=None):
-        answer = around_south_site if polygon.contains(SOUTH_SITE) else around_north_site
+        polygons.append(polygon)
         if isinstance(answer, Exception):
             raise answer
         return answer
 
     return SimpleNamespace(
+        polygons=polygons,
         features_from_polygon=features_from_polygon,
         settings=SimpleNamespace(timeout=180, overpass_rate_limit=True),
     )
@@ -50,7 +52,7 @@ def supermarkets():
 
 
 def test_population_is_the_people_within_two_kilometres(monkeypatch, tool_outputs, tmp_path):
-    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(NO_MATCH, NO_MATCH))
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(NO_MATCH))
     size = 200
     people_per_cell = np.where(np.arange(size)[:, None] < 85, 30.0, 10.0)
     transform = _write_pop_raster(tmp_path / "ghsl_pop.tif", value=people_per_cell, size=size)
@@ -74,10 +76,10 @@ def test_population_is_the_people_within_two_kilometres(monkeypatch, tool_output
     assert scores["population_score"].to_dict() == {"north": 100, "south": 0}
 
 
-def test_a_failed_overpass_request_does_not_win_on_competition(
-    monkeypatch, tool_outputs, supermarkets
+def test_a_failed_overpass_request_is_not_a_competition_score(
+    monkeypatch, tool_outputs
 ):
-    failing = fake_osmnx(supermarkets, ConnectionError("Overpass answered 504"))
+    failing = fake_osmnx(ConnectionError("Overpass answered 504"))
     monkeypatch.setitem(sys.modules, "osmnx", failing)
     # elevation puts the north site second
     elevations = SimpleNamespace(
@@ -99,14 +101,13 @@ def test_a_failed_overpass_request_does_not_win_on_competition(
     assert "Overpass answered 504" in result
     scores = read_scores(tool_outputs)
     assert scores["rank"].to_dict() == {"south": 1, "north": 2}
-    assert scores.loc["south", "competition_raw"] == 2
-    assert pd.isna(scores.loc["north", "competition_raw"])
+    assert scores["competition_raw"].isna().all()
     # the viewer reranks by every *_score column
     assert "competition_score" not in scores.columns
 
 
 def test_no_competitors_at_all_is_a_count_of_zero(monkeypatch, tool_outputs, supermarkets):
-    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(supermarkets, NO_MATCH))
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(supermarkets))
 
     result = score_sites(
         sites=SITES,
@@ -121,11 +122,9 @@ def test_no_competitors_at_all_is_a_count_of_zero(monkeypatch, tool_outputs, sup
     assert scores["rank"].to_dict() == {"south": 2, "north": 1}
 
 
-def test_an_unreadable_overpass_answer_is_not_a_count_of_zero(
-    monkeypatch, tool_outputs, supermarkets
-):
+def test_an_unreadable_overpass_answer_is_not_a_count_of_zero(monkeypatch, tool_outputs):
     unreadable = InsufficientResponseError("'overpass-api.de' responded: 200 OK <html>")
-    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(supermarkets, unreadable))
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(unreadable))
 
     result = score_sites(
         sites=SITES,
@@ -139,7 +138,7 @@ def test_an_unreadable_overpass_answer_is_not_a_count_of_zero(
 
 
 def test_a_missing_elevation_is_not_sea_level(monkeypatch, tool_outputs):
-    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(NO_MATCH, NO_MATCH))
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(NO_MATCH))
     refused = SimpleNamespace(get=lambda url, **kwargs: SimpleNamespace(status_code=429))
     monkeypatch.setitem(sys.modules, "requests", refused)
 
@@ -154,12 +153,12 @@ def test_green_space_is_the_share_of_the_kilometre_around_the_site(monkeypatch, 
     greens = gpd.GeoDataFrame(
         {"leisure": ["park", "garden"]},
         geometry=[
-            box(LON, LAT - 0.2, LON + 0.4, LAT + 0.2),
+            box(LON, LAT - 0.02, LON + 0.4, LAT + 0.02),
             box(LON + 0.001, LAT - 0.002, LON + 0.005, LAT + 0.002),
         ],
         crs="EPSG:4326",
     )
-    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(greens, NO_MATCH))
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(greens))
 
     score_sites(sites=SITES, criteria="green_space", output_filename="scores")
 
@@ -180,7 +179,7 @@ def test_a_place_with_two_matching_tags_is_counted_once(monkeypatch, tool_output
         geometry=[Point(LON, LAT)] * 5,
         crs="EPSG:4326",
     )
-    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(places, NO_MATCH))
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(places))
 
     score_sites(sites=SITES, criteria="amenities,transport", output_filename="scores")
 
@@ -199,7 +198,31 @@ def test_a_place_with_two_matching_tags_is_counted_once(monkeypatch, tool_output
 def test_a_criterion_that_cannot_be_scored_is_refused(
     monkeypatch, tool_outputs, criteria, refusal
 ):
-    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(NO_MATCH, NO_MATCH))
+    monkeypatch.setitem(sys.modules, "osmnx", fake_osmnx(NO_MATCH))
     monkeypatch.setitem(sys.modules, "requests", _fake_opentopodata([]))
 
     assert refusal in score_sites(sites=SITES, criteria=criteria)
+
+
+def test_one_overpass_query_covers_every_nearby_site(
+    monkeypatch, tool_outputs, supermarkets
+):
+    osmnx = fake_osmnx(supermarkets)
+    monkeypatch.setitem(sys.modules, "osmnx", osmnx)
+    far_away = "40.7484, -73.9857"
+
+    score_sites(
+        sites=f"{SITES}; {far_away}",
+        criteria="competition",
+        competition_type="supermarkets",
+        output_filename="scores",
+    )
+
+    west, east = osmnx.polygons
+    assert west.contains(Point(-73.9857, 40.7484))
+    assert not west.contains(SOUTH_SITE)
+    # osmnx swaps a multipolygon for its convex hull
+    assert east.geom_type == "Polygon"
+    assert east.contains(SOUTH_SITE)
+    assert east.contains(NORTH_SITE)
+    assert east.area < 0.6 * east.envelope.area

@@ -474,16 +474,50 @@ def test_sites_from_a_polygon_layer_take_the_centroid_and_a_numbered_name(
 
     resolved = resolve_sites(None, layer, None)
 
-    assert resolved == [
+    assert resolved.sites == [
         {"name": "site 1", "lat": 1.0, "lon": 1.0},
         {"name": "site 2", "lat": 11.0, "lon": 11.0},
     ]
 
     named = resolve_sites(None, layer, "parcel_reference")
-    assert [site["name"] for site in named] == ["AB-1", "AB-2"]
+    assert [site["name"] for site in named.sites] == ["AB-1", "AB-2"]
 
     absent = resolve_sites(None, layer, "owner")
     assert "no column 'owner'" in absent
+
+
+def test_a_consultants_table_keeps_its_names_and_reports_the_rows_it_cannot_use(
+    monkeypatch, stub_services
+):
+    monkeypatch.setitem(sys.modules, "osmnx", _RecordingOsmnx(OSM_FEATURES))
+    monkeypatch.setitem(sys.modules, "requests", _fake_valhalla([]))
+    _write_pop_raster(stub_services / "ghsl_pop.tif")
+    table = gpd.GeoDataFrame(
+        {
+            "Site": ["Town Centre", "North Depot", "Unmapped Unit", "Town Center"],
+            "Address": ["1 High St", "2 Low Rd", "3 Back Ln", "1 High Street"],
+        },
+        geometry=[Point(LON, LAT), Point(LON + 0.05, LAT + 0.05), None, Point(LON, LAT)],
+        crs="EPSG:4326",
+    )
+    layer = _write_layer(table, "candidates")
+
+    answers = [
+        trade_area(sites_path=layer, anchors="supermarkets", output_filename="bands"),
+        score_sites(
+            sites_path=layer,
+            criteria="competition",
+            competition_type="cafes",
+            output_filename="scores",
+        ),
+    ]
+
+    kept = {"Town Centre", "North Depot", "Town Center"}
+    assert set(_read_output("bands")["site"]) == kept
+    assert set(_read_output("scores")["name"]) == kept
+    for answer in answers:
+        assert "no coordinates for them: Unmapped Unit." in answer
+        assert "more than once at one place: Town Centre, Town Center." in answer
 
 
 def test_tags_for_category_reads_key_value_a_bare_key_and_a_bare_value():

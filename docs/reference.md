@@ -219,6 +219,12 @@ A tool argument that names a file is a filename, not a path. It is looked up in 
 
 `plan_workflow` and `run_workflow` rewrite each `[[source]]` and `[[sink]]` `path` into the caller's own directories before the manifest reaches geodukt: `outputs/foo.gpkg` becomes `outputs/<caller>/foo.gpkg`, which is what `list_outputs` and the download routes serve. An absolute path outside those directories is refused. A manifest that writes a path as a quoted key or inside an inline table is refused, because the rewrite only reads `path = "<file>"` lines. geodukt checks the same paths itself when it is started with `--caller-root outputs --caller-root user_data`, as the platform compose file does.
 
+### OSM extract
+
+`trade_area`, `score_sites`, `service_gap` and `assess_environmental_risk` read OSM features from `TOOL_EXEC_DIR/osm/region.gpkg` when it covers the area asked for. Everywhere else, for `building` tags and for a tag key the file does not have, they ask Overpass. `python -m src.core.osm_extract region.osm.pbf` writes the file with `ogr2ogr`, and does nothing when it is newer than the extract. With an executor configured, the executor is the process that needs the directory, read-only.
+
+A query that Overpass answers with 502, at capacity, is sent again after 5, 10, 20 and 40 seconds.
+
 ### Population raster
 
 Population counts come from one GHS-POP raster at `TOOL_EXEC_DIR/population/ghsl_pop.tif`, shared by every caller. A caller's own `ghsl_pop.tif` is used before it. Where no raster covers the area, the tools ask the WorldPop API for a total. The global 1 km raster is a 322 MB download:

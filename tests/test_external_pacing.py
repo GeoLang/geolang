@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import osmnx
 import pytest
 import requests
+from osmnx._errors import ResponseStatusCodeError
 from shapely.geometry import box
 
 from src.agents.tools._osm_features import osm_features_inside
@@ -100,13 +101,20 @@ TIMED_OUT = {
 def overpass_answering(pacing_directory, monkeypatch):
     servers = []
 
-    def start(answer):
+    def start(answer, refusals=0):
+        requests_seen = []
+
         class Overpass(BaseHTTPRequestHandler):
             def do_POST(self):
-                self.rfile.read(int(self.headers["Content-Length"]))
-                body = json.dumps(answer).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
+                requests_seen.append(
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                )
+                refused = len(requests_seen) <= refusals
+                body = b"at capacity" if refused else json.dumps(answer).encode()
+                self.send_response(502 if refused else 200)
+                self.send_header(
+                    "Content-Type", "text/plain" if refused else "application/json"
+                )
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -124,6 +132,7 @@ def overpass_answering(pacing_directory, monkeypatch):
             osmnx.settings, "overpass_url", f"http://127.0.0.1:{server.server_port}/api"
         )
         utils.preload_geo_stack()
+        return requests_seen
 
     yield start
     for server in servers:
@@ -142,3 +151,24 @@ def test_an_area_without_features_is_empty(overpass_answering):
     overpass_answering({"elements": []})
 
     assert osm_features_inside(box(7.41, 43.73, 7.42, 43.74), {"amenity": "cafe"}).empty
+
+
+CAFE = {"elements": [{"type": "node", "id": 1, "lat": 43.735, "lon": 7.415, "tags": {"amenity": "cafe"}}]}
+
+
+@pytest.mark.parametrize(("refusals", "answers"), [(2, True), (3, False)])
+def test_a_query_is_sent_again_while_overpass_is_at_capacity(
+    overpass_answering, monkeypatch, refusals, answers
+):
+    monkeypatch.setattr(external_pacing, "OVERPASS_AT_CAPACITY_WAITS_SECONDS", (0, 0))
+    requests_seen = overpass_answering(CAFE, refusals=refusals)
+    area = box(7.41, 43.73, 7.42, 43.74)
+
+    if answers:
+        assert len(osm_features_inside(area, {"amenity": "cafe"})) == 1
+    else:
+        with pytest.raises(ResponseStatusCodeError, match="502"):
+            osm_features_inside(area, {"amenity": "cafe"})
+
+    assert len(requests_seen) == 3
+    assert len(set(requests_seen)) == 1
