@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
 ### Added
 - 2026-12-22: `calculate_isochrones` has a `transit` mode with a `departure`. It draws how far
   bus, tram, subway, train and ferry get from a place by the GTFS feeds in itinera, one row
