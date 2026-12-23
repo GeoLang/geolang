@@ -9,9 +9,13 @@ viewer, are both refused before geodukt is called at all: see core's
 planned_manifests.
 """
 
+from pathlib import Path
+
 from pydantic import BaseModel, Field
 
+from src.core import utils
 from src.core.errors import PathRefused
+from src.core.layer_files import DRIVER_BY_SUFFIX, write_source_values
 from src.core.planned_manifests import manifest_was_approved, manifest_was_planned
 from src.core.user_token import service_headers
 
@@ -22,7 +26,11 @@ from ._geodukt import (
     geodukt_url,
     parse_manifest,
     run_payload,
+    source_values_by_sink,
 )
+
+# geodukt writes this GeoPackage table when a sink has no layer
+GEODUKT_DEFAULT_TABLE = "features"
 
 NOT_PLANNED = (
     "ERROR: this manifest was not planned, so it cannot run. Call plan_workflow "
@@ -73,6 +81,8 @@ def run_workflow(manifest_toml: str) -> str:
         return NOT_PLANNED
     if not manifest_was_approved(manifest_toml):
         return NOT_APPROVED
+    # a sink can replace a source file
+    values_by_sink = source_values_by_sink(manifest)
 
     url = geodukt_url()
     try:
@@ -125,6 +135,16 @@ def run_workflow(manifest_toml: str) -> str:
         "" if completed else str(next(iter(status.values()), "") or "unknown reason")
     )
     report = run_payload(manifest, record, completed, reason)
+    written = [out for out in report["outputs"] if out["written"]]
+    table_by_sink = {
+        sink["name"]: sink.get("layer") or GEODUKT_DEFAULT_TABLE
+        for sink in manifest.get("sink") or []
+    }
+    for out in written:
+        values = values_by_sink[out["name"]]
+        path = Path(utils.EXEC_DIR) / out["path"]
+        if values and path.suffix.lower() in DRIVER_BY_SUFFIX:
+            write_source_values(path, values, table_by_sink[out["name"]])
 
     if completed:
         lines = [f'Workflow "{report["title"]}" run {report["id"]} completed.']
@@ -141,7 +161,6 @@ def run_workflow(manifest_toml: str) -> str:
             detail = f"{step['feature_count']} features"
         lines.append(f"  {step['name']}: {detail}")
 
-    written = [out for out in report["outputs"] if out["written"]]
     for out in written:
         lines.append(f"  wrote {out['path']} ({out['format']})")
     if written:

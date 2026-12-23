@@ -1,9 +1,17 @@
 import os
 import json
 import re
+from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.layer_files import (
+    DRIVER_BY_SUFFIX,
+    read_source_columns,
+    source_values,
+    write_source_values,
+)
 from src.core.qgis_session import (
+    LAYER_SOURCE_SEPARATOR,
     AlgorithmNotAllowed,
     QgisUnavailable,
     confined_layer_source,
@@ -139,6 +147,19 @@ def confined_parameters(params, parameter_types, command_line_names=frozenset())
     }
 
 
+def input_source_values(params, parameter_types) -> dict[str, str]:
+    source_layers = []
+    for key, value in params.items():
+        if parameter_types.get(key) not in INPUT_FILE_TYPES or not value:
+            continue
+        for source in value if isinstance(value, list) else [value]:
+            path, _, layer_option = source.partition(LAYER_SOURCE_SEPARATOR)
+            if Path(path).suffix.lower() in DRIVER_BY_SUFFIX:
+                layer = layer_option.removeprefix("layername=") or None
+                source_layers.append(read_source_columns(path, layer))
+    return source_values(source_layers)
+
+
 class RunQGISAlgorithmArgs(BaseModel):
     algorithm_id: str = Field(
         ...,
@@ -232,7 +253,19 @@ def run_qgis_algorithm(
                 "output_filename", f"{safe_name}_output.gpkg"
             )
 
+        # the output can replace an input file
+        values = input_source_values(params, parameter_types)
         result = session.run(algorithm_id, params)
+
+        # native:savefeatures keeps every column, and can add a layer to a file that has others
+        if values and algorithm_id != "native:savefeatures":
+            for key, written in result.items():
+                if (
+                    written
+                    and parameter_types.get(key) in DESTINATION_TYPES
+                    and Path(written).suffix.lower() in DRIVER_BY_SUFFIX
+                ):
+                    write_source_values(written, values)
 
         # degrees-vs-metres mistakes produce coordinates far outside lon/lat
         # range and crash the viewer; catch them here so the model can retry

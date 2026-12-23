@@ -128,8 +128,9 @@ def test_a_note_to_the_agent_carries_the_callers_bearer():
     with respx.mock(base_url=server.SIBYL_URL) as sibyl:
         route = sibyl.post("/sessions/s1/messages").respond(204)
 
-        asyncio.run(server.notify_agent("[Dataset uploaded] roads", "s1", BEARER))
+        failure = asyncio.run(server.notify_agent("[Dataset uploaded] roads", "s1", BEARER))
 
+        assert failure is None
         assert route.calls.last.request.headers["authorization"] == BEARER
         assert json.loads(route.calls.last.request.content) == {
             "content": "[Dataset uploaded] roads"
@@ -143,3 +144,18 @@ def test_a_note_without_a_thread_never_reaches_sibyl():
         asyncio.run(server.notify_agent("nowhere to put this", None, BEARER))
 
         assert not route.called
+
+
+@pytest.mark.parametrize(
+    ("answer", "reported"),
+    [
+        ({"return_value": httpx.Response(404)}, "expired or was deleted"),
+        ({"return_value": httpx.Response(500)}, "HTTP 500"),
+        ({"side_effect": httpx.ConnectError("refused")}, "unreachable"),
+    ],
+)
+def test_a_note_that_did_not_arrive_is_reported(answer, reported):
+    with respx.mock(base_url=server.SIBYL_URL) as sibyl:
+        sibyl.post("/sessions/s1/messages").mock(**answer)
+
+        assert reported in asyncio.run(server.notify_agent("roads", "s1", BEARER))

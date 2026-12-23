@@ -1,3 +1,6 @@
+import json
+from types import SimpleNamespace
+
 import geopandas as gpd
 import pytest
 from shapely.geometry import Point, box
@@ -9,14 +12,19 @@ from src.agents.tools.cluster_points import cluster_points
 from src.agents.tools.compare_layers import compare_layers
 from src.agents.tools.find_nearest import find_nearest
 from src.agents.tools.query_zonal_population import query_zonal_population
+from src.agents.tools import run_qgis_algorithm as run_qgis_algorithm_module
+from src.agents.tools.run_qgis_algorithm import run_qgis_algorithm
 from src.agents.tools.score_sites import score_sites
 from src.agents.tools.service_gap import service_gap
 from src.agents.tools.spatial_join import spatial_join
 from src.agents.tools.trade_area import trade_area
 from src.agents.tools.voronoi import voronoi
+from src.core.layer_files import write_source_values
 
 AREAS_CREDIT = "Contains information from the city"
 POINTS_CREDIT = "Contains information from the survey"
+AREAS_DATASET = "dataset-areas"
+POINTS_DATASET = "dataset-points"
 AREA = box(7.40, 43.70, 7.46, 43.76)
 
 
@@ -50,8 +58,10 @@ def write_inputs(outputs, areas_credit, points_credits):
     )
     if areas_credit:
         areas["ptolemy_attribution"] = areas_credit
+        areas["ptolemy_dataset_id"] = AREAS_DATASET
     if points_credits:
         points["ptolemy_attribution"] = points_credits
+        points["ptolemy_dataset_id"] = POINTS_DATASET
     areas.to_file(outputs / "areas.gpkg", driver="GPKG")
     points.to_file(outputs / "points.gpkg", driver="GPKG")
 
@@ -92,12 +102,19 @@ TOOLS_WITH_TWO_LAYERS = {
 }
 
 
-def credits_in(path):
+def lines_in(path, source_column):
     layer = gpd.read_file(path)
-    columns = [column for column in layer.columns if "ptolemy_attribution" in column]
-    assert columns == ["ptolemy_attribution"]
-    assert layer["ptolemy_attribution"].nunique(dropna=False) == 1
-    return layer["ptolemy_attribution"].iloc[0].split("\n")
+    assert [column for column in layer.columns if source_column in column] == [source_column]
+    assert layer[source_column].nunique(dropna=False) == 1
+    return layer[source_column].iloc[0].split("\n")
+
+
+def credits_in(path):
+    return lines_in(path, "ptolemy_attribution")
+
+
+def datasets_in(path):
+    return lines_in(path, "ptolemy_dataset_id")
 
 
 @pytest.mark.parametrize("tool", TOOLS_WITH_TWO_LAYERS)
@@ -107,6 +124,10 @@ def test_a_result_of_two_layers_has_the_credits_of_both(tool_outputs, tool):
     TOOLS_WITH_TWO_LAYERS[tool]()
 
     assert sorted(credits_in(tool_outputs / "result.gpkg")) == [AREAS_CREDIT, POINTS_CREDIT]
+    assert sorted(datasets_in(tool_outputs / "result.gpkg")) == [
+        AREAS_DATASET,
+        POINTS_DATASET,
+    ]
 
 
 @pytest.mark.parametrize("tool", TOOLS_WITH_TWO_LAYERS)
@@ -161,3 +182,64 @@ def test_a_dissolve_has_each_credit_of_the_features_it_joined_once(tool_outputs)
     )
 
     assert sorted(credits_in(tool_outputs / "result.gpkg")) == [AREAS_CREDIT, POINTS_CREDIT]
+
+
+class FakeQgisSession:
+    processing = object()
+
+    def algorithm_by_id(self, algorithm_id):
+        types = {"INPUT": "source", "OVERLAY": "source", "LAYERS": "multilayer", "OUTPUT": "sink"}
+        definitions = [
+            SimpleNamespace(name=lambda name=name: name, type=lambda kind=kind: kind)
+            for name, kind in types.items()
+        ]
+        return SimpleNamespace(
+            parameterDefinitions=lambda: definitions,
+            provider=lambda: SimpleNamespace(id=lambda: "native"),
+        )
+
+    def run(self, algorithm_id, parameters):
+        output = gpd.GeoDataFrame(
+            {"count": [1, 2], "ptolemy_attribution_2": ["renamed", None]},
+            geometry=[AREA, AREA],
+            crs="EPSG:4326",
+        )
+        driver = "GPKG" if parameters["OUTPUT"].endswith(".gpkg") else "GeoJSON"
+        output.to_file(parameters["OUTPUT"], driver=driver)
+        return {"OUTPUT": parameters["OUTPUT"]}
+
+
+QGIS_INPUTS = {
+    "two parameters": {"INPUT": "points.gpkg", "OVERLAY": "areas.gpkg|layername=areas"},
+    "a list of layers": {"LAYERS": ["points.gpkg", "areas.gpkg"]},
+}
+
+
+@pytest.mark.parametrize("output", ["result.gpkg", "result.geojson"])
+@pytest.mark.parametrize("inputs", QGIS_INPUTS.values(), ids=QGIS_INPUTS)
+def test_a_qgis_result_has_the_credits_and_datasets_of_its_inputs(
+    monkeypatch, tool_outputs, inputs, output
+):
+    monkeypatch.setattr(run_qgis_algorithm_module, "qgis_session", FakeQgisSession)
+    write_inputs(tool_outputs, "Licence of l'Île", POINTS_CREDIT)
+
+    result = run_qgis_algorithm("native:union", json.dumps(inputs), output)
+
+    assert result.startswith("✅"), result
+    assert credits_in(tool_outputs / output) == [POINTS_CREDIT, "Licence of l'Île"]
+    assert datasets_in(tool_outputs / output) == [POINTS_DATASET, AREAS_DATASET]
+    assert gpd.read_file(tool_outputs / output)["count"].tolist() == [1, 2]
+
+
+def test_credits_go_into_the_named_table_only(tmp_path):
+    path = tmp_path / "layers.gpkg"
+    for table in ("first", "second"):
+        gpd.GeoDataFrame({"fee": [1]}, geometry=[AREA], crs="EPSG:4326").to_file(
+            path, layer=table, driver="GPKG"
+        )
+
+    write_source_values(path, {"ptolemy_attribution": AREAS_CREDIT}, "second")
+
+    assert "ptolemy_attribution" not in gpd.read_file(path, layer="first").columns
+    second = gpd.read_file(path, layer="second")
+    assert second["ptolemy_attribution"].tolist() == [AREAS_CREDIT]

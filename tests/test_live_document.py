@@ -259,6 +259,32 @@ def test_rewriting_a_layer_keeps_what_the_document_says_about_it(caller, monkeyp
     assert entry["source"]["geojson"] == POINT
 
 
+@pytest.mark.parametrize(("filler_rows", "source_kind"), [(0, "geojson"), (300, "url")])
+def test_a_layer_entry_names_the_datasets_and_credits_of_its_features(
+    caller, monkeypatch, tmp_path, filler_rows, source_kind
+):
+    monkeypatch.setattr(utils, "LIVE_DATA_DIR", tmp_path / "live_data")
+    collection = big_feature_collection(filler_rows)
+    for credit, dataset in (("City\nSurvey", "d-1\nd-2"), ("City", "d-1"), (None, None)):
+        properties = {"ptolemy_attribution": credit, "ptolemy_dataset_id": dataset}
+        collection["features"].append({**POINT["features"][0], "properties": properties})
+    collection["features"].append({**POINT["features"][0], "properties": None})
+    fake = FakeAgora()
+
+    publish(
+        fake,
+        ui_spec("joined.gpkg"),
+        monkeypatch,
+        read=reader(**{"joined.gpkg": collection}),
+        token=caller,
+    )
+
+    (_, entry), = operations(fake)
+    assert entry["source"]["kind"] == source_kind
+    assert entry["datasetIds"] == ["d-1", "d-2"]
+    assert entry["attribution"] == "City\nSurvey"
+
+
 def test_a_missing_file_is_reported_and_the_others_still_go(caller, monkeypatch):
     fake = FakeAgora()
 

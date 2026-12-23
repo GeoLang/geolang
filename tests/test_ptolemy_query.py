@@ -139,22 +139,25 @@ def export(**arguments):
 
 
 @pytest.mark.parametrize("query", [export, query_bbox])
-def test_every_row_of_a_written_file_has_the_dataset_credit(monkeypatch, tool_outputs, query):
+def test_every_row_of_a_written_file_has_the_dataset_and_its_credit(monkeypatch, tool_outputs, query):
     monkeypatch.setitem(sys.modules, "requests", fake_ptolemy(3))
 
     query()
 
     written = gpd.read_file(tool_outputs / "parcels.gpkg")
     assert list(written["ptolemy_attribution"]) == [CREDIT] * 3
+    assert list(written["ptolemy_dataset_id"]) == ["dataset-1"] * 3
 
 
 @pytest.mark.parametrize("query", [export, query_bbox])
-def test_a_dataset_without_a_credit_adds_no_column(monkeypatch, tool_outputs, query):
+def test_a_dataset_without_a_credit_adds_no_credit_column(monkeypatch, tool_outputs, query):
     monkeypatch.setitem(sys.modules, "requests", fake_ptolemy(3, attribution=None))
 
     query()
 
-    assert "ptolemy_attribution" not in gpd.read_file(tool_outputs / "parcels.gpkg").columns
+    written = gpd.read_file(tool_outputs / "parcels.gpkg")
+    assert "ptolemy_attribution" not in written.columns
+    assert list(written["ptolemy_dataset_id"]) == ["dataset-1"] * 3
 
 
 @pytest.mark.parametrize("query", [export, query_bbox])

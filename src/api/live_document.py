@@ -33,6 +33,7 @@ import anyio.to_thread
 from src.core import agora, utils
 from src.core.auth import SECRET_ENV, platform_claims, sign_tool_token
 from src.core.bound_document import document_id_of
+from src.core.layer_files import ATTRIBUTION_COLUMN, DATASET_COLUMN, distinct_lines
 from src.core.markers import UI_SPEC_MARKER, VIEWER_COMMAND_MARKER, marker_payloads
 from src.core.tool_executor import AGORA_WRITE_SCOPE
 
@@ -446,9 +447,19 @@ def style_overrides(layer: dict, current: dict) -> dict | None:
     return {"color": color} if color else None
 
 
-def layer_entry(layer: dict, layer_id: str, current: dict, order: str) -> dict:
-    """One layer as the viewer reads it, keeping what the document already says."""
+def lines_in_column(geojson: dict, column: str) -> list[str]:
+    row_values = [
+        (feature["properties"] or {}).get(column) for feature in geojson["features"]
+    ]
+    return distinct_lines(value for value in row_values if value)
+
+
+def layer_entry(
+    layer: dict, layer_id: str, geojson: dict, current: dict, order: str
+) -> dict:
     overrides = style_overrides(layer, current)
+    attribution = "\n".join(lines_in_column(geojson, ATTRIBUTION_COLUMN))
+    dataset_ids = lines_in_column(geojson, DATASET_COLUMN)
     return {
         "layerId": layer_id,
         "name": str(current.get("name") or layer.get("name") or layer_id),
@@ -456,6 +467,8 @@ def layer_entry(layer: dict, layer_id: str, current: dict, order: str) -> dict:
         "visible": current.get("visible", True),
         "opacity": current.get("opacity", 1),
         "order": order,
+        **({"attribution": attribution} if attribution else {}),
+        **({"datasetIds": dataset_ids} if dataset_ids else {}),
         **({"styleOverrides": overrides} if overrides else {}),
     }
 
@@ -490,7 +503,9 @@ def layer_operations(
         current = entries.get(layer_id)
         current = current if isinstance(current, dict) else {}
         order = current["order"] if valid_order(current.get("order")) else None
-        entry = layer_entry(layer, layer_id, current, order or order_after(previous_order))
+        entry = layer_entry(
+            layer, layer_id, geojson, current, order or order_after(previous_order)
+        )
         entry["source"] = {"kind": "geojson", "geojson": geojson}
 
         if agora.value_bytes(entry) >= MAXIMUM_INLINE_SOURCE_BYTES:

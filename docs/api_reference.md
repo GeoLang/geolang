@@ -66,7 +66,7 @@ User-uploaded files for the tools to read. Uploads go into one directory per cal
 | `GET` | `/stats/{filename:path}` | Feature count, geometry type, polygon area, a category breakdown and numeric ranges for a vector layer. |
 | `GET` | `/geojson/{filename:path}` | A vector layer as GeoJSON in EPSG:4326. A file over 100 megabytes gets 413. |
 
-`/upload` takes a `file` field and an optional `thread_id`. The filename must end in `.geojson`, `.json`, `.gpkg`, `.zip` or `.csv`, in any letter case. Any other suffix, `.shz` included, gets 415 and nothing is written or charged. A file is read with the one GDAL driver its suffix names, so content in any other format is refused, and GDAL's `VRT`, `OGR_VRT` and `GDALG` drivers are skipped. A `.zip` must hold exactly one `.shp` or `.gpkg`, and the layer is stored as `<zip name>.gpkg`. A `.csv` with lat and lon columns is converted to GPKG, and any other `.csv` is kept as a table, which `batch_geocode` reads as `input_csv_path`. A layer in another CRS is stored as `<name>.gpkg` in EPSG:4326. A layer whose coordinates are not longitude and latitude, and that names no CRS to convert them from, gets 400. With a `thread_id`, a note naming the dataset and its columns is appended to that sibyl session.
+`/upload` takes a `file` field and an optional `thread_id`. The filename must end in `.geojson`, `.json`, `.gpkg`, `.zip` or `.csv`, in any letter case. Any other suffix, `.shz` included, gets 415 and nothing is written or charged. A file is read with the one GDAL driver its suffix names, so content in any other format is refused, and GDAL's `VRT`, `OGR_VRT` and `GDALG` drivers are skipped. A damaged or encrypted `.zip` gets 400 and nothing is written or charged. A `.zip` must hold exactly one `.shp` or `.gpkg`, and the layer is stored as `<zip name>.gpkg`. A `.csv` with lat and lon columns is converted to GPKG, and any other `.csv` is kept as a table, which `batch_geocode` reads as `input_csv_path`. A layer in another CRS is stored as `<name>.gpkg` in EPSG:4326. A layer whose coordinates are not longitude and latitude, and that names no CRS to convert them from, gets 400. With a `thread_id`, a note naming the dataset and its columns is appended to that sibyl session. When the session has expired or sibyl does not answer, the dataset is stored and the reply has the reason in `notify_error`.
 
 ## Outputs and downloads
 
@@ -89,7 +89,7 @@ User-uploaded files for the tools to read. Uploads go into one directory per cal
 { "name": "study_area", "geojson": { "type": "FeatureCollection", "features": [...] }, "thread_id": "<sibyl session>" }
 ```
 
-With a `thread_id`, a note naming the file and its centre is appended to that sibyl session.
+With a `thread_id`, a note naming the file and its centre is appended to that sibyl session, with `notify_error` in the reply as for `/upload`.
 
 The export routes load `APP_BASE_URL` with the view in the query string and answer `{"pdf_filename" | "png_filename", "download_url"}`.
 
@@ -121,7 +121,7 @@ Request `{ "args": { "place_name": "Paris" } }`, response `{ "result": "<string>
 
 A call past one of the caller's tool run limits gets `429` with the reason in `detail`, and the tool does not run. The limits are counted in `execute_tool`, which this route, `POST /workflow/approve` and the MCP `tools/call` all go through, so sibyl's tool calls count too, against the user whose bearer sibyl forwards. On MCP the refusal is an `isError` result. See the `GEOLANG_TOOL_RUNS_*` variables below.
 
-Add `"notify": true` and a `"thread_id"` when running a tool outside the model's turn, such as the viewer's plan approval calling `run_workflow`. The result, with its markers stripped, is appended to that sibyl session so the model can answer questions about it. Without a `thread_id` nothing is appended. sibyl never sets `notify`, so a run the model asked for is not reported back to it twice.
+Add `"notify": true` and a `"thread_id"` when running a tool outside the model's turn, such as the viewer's plan approval calling `run_workflow`. The result, with its markers stripped, is appended to that sibyl session so the model can answer questions about it. Without a `thread_id` nothing is appended. When the note does not reach the session, the reply has the reason in `notify_error` next to `result`. sibyl never sets `notify`, so a run the model asked for is not reported back to it twice.
 
 `approve_workflow` is not dispatched here and is not in the manifest. It answers `404` like any unknown name. It records the user pressing approve, and a caller that could reach it through a tool route would not have to press anything. `POST /workflow/approve` below is the only way in.
 
@@ -198,7 +198,7 @@ Add `X-Agora-Document` and a call's map output also lands in a live [agora](http
 } } }
 ```
 
-What is written: the layers of an `__UI_SPEC__` map become `layers/<id>` entries, and a `__VIEWER_CMD__` naming the catalogue action `camera.fly_to` with `lon` and `lat` becomes one presence viewport, which peers following the agent match. Other markers are ignored. A layer's colour becomes `styleOverrides.color`, but only on an entry that has no overrides yet, so a member's own restyle survives a re-run.
+What is written: the layers of an `__UI_SPEC__` map become `layers/<id>` entries, and a `__VIEWER_CMD__` naming the catalogue action `camera.fly_to` with `lon` and `lat` becomes one presence viewport, which peers following the agent match. Other markers are ignored. A layer's colour becomes `styleOverrides.color`, but only on an entry that has no overrides yet, so a member's own restyle survives a re-run. The credits and dataset ids in a layer's `ptolemy_attribution` and `ptolemy_dataset_id` columns become the entry's `attribution` and `datasetIds`, which the viewer reads for the map credit and for the warning about private datasets.
 
 A layer whose document entry fits under 48 KiB carries its features inline. A larger one, up to 32 MiB, is written to a file served at `GET /live-data/{token}`, which every member fetches. That route needs no bearer, because a share link guest has none. The 32-byte token in the URL is the whole credential.
 
@@ -244,6 +244,8 @@ The tool categories are:
 **Workflows**: `list_workflow_operations` (geodukt transform catalogue), `plan_workflow` (validate a geodukt TOML manifest and emit the plan as a `__PLAN__` marker for approval), `run_workflow` (execute the approved manifest). Shared client code is in `_geodukt.py`, which the loader skips because of the leading underscore. Only `POST /workflow/approve` dispatches `approve_workflow.py` to record the user's approval.
 
 Every step of a `__PLAN__` payload carries `runs_caller_code`. It is true when the step's `operation` names a tool module that sets `TOOL_RUNS_CALLER_CODE = True`, so the plan panel can mark that step before the user approves. The tool's own declaration is the only source. geodukt rejects any operation it does not have, so the flag can only be true on a geodukt build without `/validate`, where the plan is `validated: false` and nothing checked the manifest.
+
+Files `ptolemy_query` writes have the dataset's id in `ptolemy_dataset_id` and its credit line in `ptolemy_attribution`. The tools that make a layer from others, `run_qgis_algorithm` and `run_workflow` write the values of every input layer to both columns, one per line. The last two do so for `.gpkg`, `.geojson` and `.json` outputs only.
 
 **Export and discovery**: `export_to_gpkg`, `list_user_datasets`, `list_outputs`, `list_qgis_algorithms`, `check_qgis_status`, `run_qgis_algorithm`.
 

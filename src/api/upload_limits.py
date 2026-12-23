@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import lzma
 import os
 import zipfile
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
@@ -144,6 +146,24 @@ def checked_unzipped_bytes(upload: UploadFile, target: Path, limits: UploadLimit
                 f"zip entry '{entry.filename}' points outside the folder it unzips into",
             )
     return total
+
+
+def require_undamaged_zip(upload: UploadFile) -> None:
+    try:
+        with zipfile.ZipFile(upload.file) as archive:
+            damaged_entry = archive.testzip()
+    # zipfile raises RuntimeError for an encrypted entry or an unknown compression method
+    except (zlib.error, lzma.LZMAError, OSError, EOFError, RuntimeError) as error:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"the zip cannot be unzipped: {error}"
+        )
+    finally:
+        upload.file.seek(0)
+    if damaged_entry is not None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"zip entry '{damaged_entry}' is damaged, zip the layer again",
+        )
 
 
 class UploadBudget:

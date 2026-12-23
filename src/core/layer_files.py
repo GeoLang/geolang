@@ -1,3 +1,6 @@
+import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from src.core.errors import LayerFileRefused
@@ -10,6 +13,8 @@ LAYER_FILE_SUFFIXES = (*DRIVER_BY_SUFFIX, SHAPEFILE_SUFFIX)
 RASTER_DRIVER = "GTiff"
 RASTER_FILE_SUFFIXES = (".tif", ".tiff")
 ATTRIBUTION_COLUMN = "ptolemy_attribution"
+DATASET_COLUMN = "ptolemy_dataset_id"
+SOURCE_COLUMNS = (ATTRIBUTION_COLUMN, DATASET_COLUMN)
 
 
 def single_driver_source(path) -> str:
@@ -35,19 +40,77 @@ def read_layer_file(path, **read_options):
     return gpd.read_file(single_driver_source(path), **read_options)
 
 
+def read_source_columns(path, layer: str | None = None):
+    return read_layer_file(
+        path, layer=layer, columns=list(SOURCE_COLUMNS), ignore_geometry=True
+    )
+
+
+def distinct_lines(row_values) -> list[str]:
+    return list(dict.fromkeys(line for value in row_values for line in value.split("\n")))
+
+
+def source_values(source_layers: list) -> dict[str, str]:
+    values = {}
+    for column in SOURCE_COLUMNS:
+        lines = distinct_lines(
+            row_value
+            for layer in source_layers
+            if layer is not None and column in layer.columns
+            for row_value in layer[column].dropna().unique()
+        )
+        if lines:
+            values[column] = "\n".join(lines)
+    return values
+
+
+def is_source_column(name: str) -> bool:
+    # joins in geopandas, QGIS and geodukt rename the column when both layers have it
+    return any(column in name for column in SOURCE_COLUMNS)
+
+
 def write_derived_layer(frame, path, source_layers) -> None:
-    credits = [
-        credit
-        for layer in source_layers
-        if layer is not None and ATTRIBUTION_COLUMN in layer.columns
-        for credits_of_row in layer[ATTRIBUTION_COLUMN].dropna().unique()
-        for credit in credits_of_row.split("\n")
-    ]
-    # joins in geopandas rename the column when both layers have it
-    frame = frame.drop(columns=[c for c in frame.columns if ATTRIBUTION_COLUMN in c])
-    if credits:
-        frame[ATTRIBUTION_COLUMN] = "\n".join(dict.fromkeys(credits))
-    frame.to_file(path, driver="GPKG")
+    frame = frame.drop(columns=[c for c in frame.columns if is_source_column(c)])
+    frame.assign(**source_values(source_layers)).to_file(path, driver="GPKG")
+
+
+def quoted_identifier(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def write_geopackage_source_values(path, values: dict[str, str], table: str | None) -> None:
+    with closing(sqlite3.connect(path)) as geopackage:
+        if table is None:
+            [table] = geopackage.execute("SELECT table_name FROM gpkg_contents").fetchone()
+        altered = f"ALTER TABLE {quoted_identifier(table)}"
+        columns = geopackage.execute("SELECT name FROM pragma_table_info(?)", [table])
+        for [name] in columns.fetchall():
+            if is_source_column(name):
+                geopackage.execute(f"{altered} DROP COLUMN {quoted_identifier(name)}")
+        for column, value in values.items():
+            # sqlite cannot run an UPDATE here, GDAL's index triggers call functions only GDAL has
+            default = value.replace("'", "''")
+            geopackage.execute(f"{altered} ADD COLUMN {column} TEXT DEFAULT '{default}'")
+        geopackage.commit()
+
+
+def write_geojson_source_values(path, values: dict[str, str]) -> None:
+    collection = json.loads(Path(path).read_text(encoding="utf-8"))
+    for feature in collection["features"]:
+        kept = {
+            name: value
+            for name, value in (feature["properties"] or {}).items()
+            if not is_source_column(name)
+        }
+        feature["properties"] = kept | values
+    Path(path).write_text(json.dumps(collection, ensure_ascii=False), encoding="utf-8")
+
+
+def write_source_values(path, values: dict[str, str], table: str | None = None) -> None:
+    if DRIVER_BY_SUFFIX[Path(path).suffix.lower()] == "GPKG":
+        write_geopackage_source_values(path, values, table)
+    else:
+        write_geojson_source_values(path, values)
 
 
 def open_raster_file(path):

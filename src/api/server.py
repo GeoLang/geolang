@@ -16,6 +16,7 @@ from pathlib import Path
 from threading import Event, Thread
 
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import (
     Depends,
@@ -70,6 +71,7 @@ from src.api.upload_limits import (
     bounded_request,
     checked_unzipped_bytes,
     checked_upload_bytes,
+    require_undamaged_zip,
     save_upload,
     upload_form,
 )
@@ -309,23 +311,27 @@ async def sibyl_request(
 
 async def notify_agent(
     text: str, thread_id: str | None, authorization: str | None
-) -> None:
-    """Append a message to one named sibyl session without running the model.
-
-    A caller that names no session gets no note. The note carries the caller's
-    own bearer, so naming someone else's session appends nothing.
-    """
+) -> str | None:
+    # None when the note is in the session or no session was named, otherwise why it is not
     if not thread_id:
-        return
+        return None
     try:
-        await sibyl_request(
+        response = await sibyl_request(
             "POST",
-            f"/sessions/{thread_id}/messages",
+            f"/sessions/{quote(thread_id, safe='')}/messages",
             authorization,
             json={"content": text},
         )
-    except Exception as e:
-        logger.warning(f"Could not notify agent: {e}")
+    except HTTPException as e:
+        failure = e.detail
+    else:
+        if response.is_success:
+            return None
+        failure = f"Agent service answered HTTP {response.status_code}"
+        if response.status_code == status.HTTP_404_NOT_FOUND:
+            failure = "The chat session has expired or was deleted"
+    logger.warning(f"Could not notify agent: {failure}")
+    return failure
 
 
 @app.get("/tools")
@@ -461,13 +467,15 @@ def run_tool(
         # JSON blob in the session, so the model gets the prose only
         prose = re.sub(r"\n?__[A-Z_]+__:.*", "", str(result))
         # this route is sync, so it runs in a worker thread with no event loop
-        asyncio.run(
+        notify_error = asyncio.run(
             notify_agent(
                 f"[{name} run from the viewer] {prose[:800]}",
                 request.thread_id,
                 authorization,
             )
         )
+        if notify_error is not None:
+            return {"result": result, "notify_error": notify_error}
 
     return {"result": result}
 
@@ -1100,6 +1108,7 @@ async def upload_dataset(
                     stored_bytes,
                     checked_unzipped_bytes(file, raw_path.with_suffix(""), upload_limits),
                 )
+                await asyncio.to_thread(require_undamaged_zip, file)
             refusal = upload_budget.spend(token_subject(user_token), stored_bytes)
             if refusal is not None:
                 raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, refusal)
@@ -1119,13 +1128,15 @@ async def upload_dataset(
         # Notify the agent about the new dataset
         columns = dataset["columns"]
         col_preview = ", ".join(columns[:10]) + ("..." if len(columns) > 10 else "")
-        await notify_agent(
+        notify_error = await notify_agent(
             f"[Dataset uploaded] '{dataset['name']}': {dataset['geometry_type']}, "
             f"{dataset['row_count']} rows, CRS: {dataset['crs']}, columns: {col_preview}. "
             f"Filename for tools: {dataset['filename']}",
             thread_id,
             authorization,
         )
+        if notify_error is not None:
+            return {**dataset, "notify_error": notify_error}
 
         return dataset
 
@@ -1329,13 +1340,15 @@ async def save_drawn_area(
         bounds = gdf.total_bounds
         center_lon = round(float((bounds[0] + bounds[2]) / 2), 4)
         center_lat = round(float((bounds[1] + bounds[3]) / 2), 4)
-        await notify_agent(
+        notify_error = await notify_agent(
             f"[User drew a shape on the map] '{safe_name}': {metadata['geometry_type']}, "
             f"center lon={center_lon}, lat={center_lat}. "
             f"Filename for tools: {gpkg_path.name}",
             drawing.thread_id,
             authorization,
         )
+        if notify_error is not None:
+            return {**metadata, "notify_error": notify_error}
 
         return metadata
 
@@ -1356,8 +1369,6 @@ async def export_pdf(
     request: ExportPDFRequest, authorization: Annotated[str | None, Header()] = None
 ):
     """Generate a PDF report using a Playwright headless screenshot (captures real tile imagery)."""
-    from urllib.parse import quote
-
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     pdf_filename = f"report_{timestamp}.pdf"
     with user_token_scope(bearer_token(authorization)):

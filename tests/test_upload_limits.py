@@ -5,7 +5,9 @@ import sys
 import zipfile
 
 import geopandas as gpd
+import httpx
 import pytest
+import respx
 from fastapi.testclient import TestClient
 from shapely.geometry import Point
 from starlette.datastructures import UploadFile
@@ -37,6 +39,7 @@ from tests.geokode_fakes import fake_platform, geokode_hit
 from tests.test_route_auth import SECRET, mint
 
 client = TestClient(server.app)
+notify_agent = server.notify_agent
 
 LIMIT_ENVIRONMENT_NAMES = [
     UPLOAD_MAX_REQUEST_MEGABYTES_ENV,
@@ -732,3 +735,72 @@ def test_an_invalid_zip_cap_names_its_default(monkeypatch):
     assert f"Unset means {DEFAULT_MAX_ZIP_ENTRIES} zip entries, 0 means no limit." in str(
         raised.value
     )
+
+
+def damaged_zip(compression, directory):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=compression) as archive:
+        archive.writestr("parcels.gpkg", geopackage(directory))
+    content = bytearray(buffer.getvalue())
+    content[len(content) // 2] ^= 0xFF
+    return bytes(content)
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED])
+def test_a_damaged_zip_gets_400_before_anything_is_written_or_charged(
+    caller_directories, budget, compression
+):
+    budget(files_per_caller_per_day=1, bytes_per_caller_per_day=BYTES_PER_MEGABYTE)
+
+    response = upload("alice", "parcels.zip", damaged_zip(compression, caller_directories))
+
+    assert response.status_code == 400, response.text
+    assert written_files(caller_directories) == []
+    assert server.upload_budget.file_budget.spent_today == 0
+    assert server.upload_budget.byte_budget.spent_today == 0
+
+
+@pytest.mark.parametrize("build_archive", ARCHIVES_OVER_THE_DEFAULT_ZIP_CAPS)
+def test_a_zip_over_a_cap_is_refused_without_reading_its_entries(
+    monkeypatch, limits, build_archive
+):
+    limits(
+        max_zip_entries=DEFAULT_MAX_ZIP_ENTRIES,
+        max_unzipped_bytes=DEFAULT_MAX_UNZIPPED_MEGABYTES * BYTES_PER_MEGABYTE,
+    )
+    archive, _ = build_archive()
+    entries_read = []
+    monkeypatch.setattr(
+        zipfile.ZipFile, "open", lambda self, entry, *_, **__: entries_read.append(entry)
+    )
+
+    assert upload("alice", "bomb.zip", archive).status_code == 413
+    assert entries_read == []
+
+
+def upload_to_expired_session(headers):
+    return client.post(
+        "/upload",
+        files={"file": ("parcels.geojson", geojson())},
+        data={"thread_id": "expired"},
+        headers=headers,
+    )
+
+
+def draw_in_expired_session(headers):
+    drawing = {"name": "plot", "geojson": json.loads(geojson()), "thread_id": "expired"}
+    return client.post("/draw", json=drawing, headers=headers)
+
+
+@pytest.mark.parametrize("send", [upload_to_expired_session, draw_in_expired_session])
+def test_a_stored_layer_reports_that_the_expired_session_got_no_note(monkeypatch, send):
+    monkeypatch.setattr(server, "notify_agent", notify_agent)
+    with respx.mock(base_url=server.SIBYL_URL) as sibyl:
+        sibyl.post("/sessions/expired/messages").mock(return_value=httpx.Response(404))
+
+        response = send({"Authorization": f"Bearer {mint(sub='alice')}"})
+
+    assert response.status_code == 200, response.text
+    assert "expired" in response.json()["notify_error"]
+    [stored] = get("alice", "/datasets").json()
+    assert "notify_error" not in stored

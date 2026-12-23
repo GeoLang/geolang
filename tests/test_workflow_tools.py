@@ -11,9 +11,11 @@ import sys
 import threading
 from types import SimpleNamespace
 
+import geopandas as gpd
 import pytest
 import respx
 from pydantic import ValidationError
+from shapely.geometry import Point
 
 from src.agents.tools._geodukt import operation_runs_caller_code
 from src.agents.tools.list_workflow_operations import (
@@ -1377,3 +1379,107 @@ def test_the_approval_tool_is_not_a_tool_the_model_can_call():
     )
 
     assert response.status_code == 404
+
+
+def test_a_run_reports_that_the_expired_session_got_no_note(geodukt):
+    geodukt(run=(200, RUN_RECORD))
+    approve(MANIFEST)
+
+    with respx.mock(base_url=server.SIBYL_URL) as sibyl:
+        sibyl.post("/sessions/expired/messages").respond(404)
+        body = server.run_tool(
+            "run_workflow",
+            server.ToolCallRequest(
+                args={"manifest_toml": MANIFEST}, notify=True, thread_id="expired"
+            ),
+            caller_disconnected=threading.Event(),
+        )
+
+    assert "catchment: 12 features" in body["result"]
+    assert "expired" in body["notify_error"]
+
+
+JOIN_MANIFEST = """
+[project]
+name = "join"
+
+[[source]]
+name = "shops"
+format = "gpkg"
+path = "outputs/shops.gpkg"
+
+[[source]]
+name = "zones"
+format = "geojson"
+path = "outputs/zones.geojson"
+
+[[source]]
+name = "roads"
+format = "gpkg"
+path = "outputs/roads.gpkg"
+
+[[transform]]
+name = "tagged"
+input = "shops"
+operation = "spatial_join"
+join = "zones"
+
+[[sink]]
+name = "tagged_file"
+input = "tagged"
+format = "gpkg"
+path = "outputs/tagged.gpkg"
+
+[[sink]]
+name = "roads_file"
+input = "roads"
+format = "geojson"
+path = "outputs/roads_copy.geojson"
+"""
+
+
+def test_a_sink_has_the_credits_and_datasets_of_the_sources_it_reads(geodukt, tool_outputs):
+    def write(filename, driver, layer=None, **columns):
+        gpd.GeoDataFrame(columns, geometry=[Point(1, 2)], crs="EPSG:4326").to_file(
+            tool_outputs / filename, driver=driver, layer=layer
+        )
+
+    for name, filename, driver in (
+        ("shops", "shops.gpkg", "GPKG"),
+        ("zones", "zones.geojson", "GeoJSON"),
+        ("roads", "roads.gpkg", "GPKG"),
+    ):
+        write(
+            filename,
+            driver,
+            ptolemy_attribution=[f"credit of {name}"],
+            ptolemy_dataset_id=[f"dataset-{name}"],
+        )
+    write(
+        "tagged.gpkg", "GPKG", "features", joined_ptolemy_attribution=["credit of zones"]
+    )
+    write("roads_copy.geojson", "GeoJSON", count=[1])
+    steps = ("shops", "zones", "roads", "tagged", "tagged_file", "roads_file")
+    geodukt(
+        run=(
+            200,
+            {
+                "id": 9,
+                "status": "Completed",
+                "manifest_name": "join",
+                "steps": [{"name": name, "feature_count": 1} for name in steps],
+            },
+        )
+    )
+    approve(JOIN_MANIFEST)
+
+    result = run_workflow(JOIN_MANIFEST)
+
+    assert "completed" in result, result
+    tagged = gpd.read_file(tool_outputs / "tagged.gpkg")
+    assert tagged["ptolemy_attribution"].tolist() == ["credit of shops\ncredit of zones"]
+    assert tagged["ptolemy_dataset_id"].tolist() == ["dataset-shops\ndataset-zones"]
+    assert "joined_ptolemy_attribution" not in tagged.columns
+    roads = gpd.read_file(tool_outputs / "roads_copy.geojson")
+    assert roads["ptolemy_attribution"].tolist() == ["credit of roads"]
+    assert roads["ptolemy_dataset_id"].tolist() == ["dataset-roads"]

@@ -12,6 +12,11 @@ from pathlib import Path
 
 from src.core import utils
 from src.core.errors import PathRefused
+from src.core.layer_files import (
+    DRIVER_BY_SUFFIX,
+    read_source_columns,
+    source_values,
+)
 
 DEFAULT_GEODUKT_URL = "http://geodukt:8080"
 
@@ -270,6 +275,39 @@ def manifest_steps(manifest: dict) -> list:
             }
         )
     return steps
+
+
+def source_values_by_sink(manifest: dict) -> dict[str, dict[str, str]]:
+    steps = manifest_steps(manifest)
+    inputs_by_step = {
+        step["name"]: [step["input"], step["params"].get("join")] for step in steps
+    }
+    layer_by_source = {}
+    for step in steps:
+        if step["kind"] != "source" or not step["path"]:
+            continue
+        path = Path(utils.EXEC_DIR) / step["path"]
+        # geodukt reports a missing source by its step name
+        if path.suffix.lower() in DRIVER_BY_SUFFIX and path.is_file():
+            layer_by_source[step["name"]] = read_source_columns(
+                path, step["params"].get("layer")
+            )
+
+    values_by_sink = {}
+    for sink in steps:
+        if sink["kind"] != "sink":
+            continue
+        reached = set()
+        waiting = [sink["name"]]
+        while waiting:
+            name = waiting.pop()
+            if name not in reached:
+                reached.add(name)
+                waiting.extend(inputs_by_step.get(name, []))
+        values_by_sink[sink["name"]] = source_values(
+            [layer for source, layer in layer_by_source.items() if source in reached]
+        )
+    return values_by_sink
 
 
 def validated_order(payload) -> list:

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- 2026-12-23: files `ptolemy_query` writes have the dataset's id in a `ptolemy_dataset_id`
+  column, and tools that make a layer from others write the ids of every input layer to it,
+  one per line.
+
+### Fixed
+- 2026-12-23: `/upload` answers 400 for a damaged or encrypted zip before anything is written
+  or counted. It answered 500 and charged the daily budget.
+- 2026-12-23: `run_qgis_algorithm` and `run_workflow` write the credits of their input layers
+  to `ptolemy_attribution` in GeoPackage and GeoJSON outputs.
+- 2026-12-23: `/upload`, `/draw` and `POST /tools/{name}` with `notify` return `notify_error`
+  when the note did not reach the chat session, for example because the session expired.
+- 2026-12-23: layers published to a live map have the credits and dataset ids of their
+  features, so the viewer shows the credit and warns about private datasets.
+
 ### Changed
 - 2026-12-22: `run_workflow` reads a shared natural earth file in place, with one approval. It
   needs geodukt started with `--shared-source-root natural_earth`. The advice to copy the file

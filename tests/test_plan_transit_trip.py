@@ -148,7 +148,23 @@ def test_an_arrival_time_lists_the_latest_departure_first(tool_outputs, itinera)
     assert "1. 08:35 to 08:58" in result
 
 
-def test_a_new_zip_that_does_not_load_leaves_the_old_timetable_in_use(tool_outputs, itinera):
+@pytest.fixture
+def set_clock(monkeypatch):
+    def install(moment):
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return moment.astimezone(tz)
+
+        monkeypatch.setattr(_transit, "datetime", FixedClock)
+
+    return install
+
+
+def test_a_new_zip_that_does_not_load_leaves_the_old_timetable_in_use(
+    tool_outputs, itinera, set_clock
+):
+    set_clock(datetime(2026, 12, 22, 13, 30, tzinfo=timezone.utc))
     itinera(
         feeds=FEEDS | {"load_error": "ttc.zip: trips.txt is missing"},
         plan={"journeys": [trip(ride("08:35", "08:58"))]},
@@ -175,14 +191,9 @@ def test_a_headway_and_a_phoned_pick_up_are_told(tool_outputs, itinera):
 
 
 def test_without_a_departure_the_trip_leaves_now_in_the_time_zone_of_the_stops(
-    tool_outputs, itinera, monkeypatch
+    tool_outputs, itinera, set_clock
 ):
-    class FixedClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime(2026, 12, 22, 3, 5, tzinfo=timezone.utc).astimezone(tz)
-
-    monkeypatch.setattr(_transit, "datetime", FixedClock)
+    set_clock(datetime(2026, 12, 22, 3, 5, tzinfo=timezone.utc))
     requested = itinera(plan={"journeys": [trip(ride("22:10", "22:30"))]})
 
     result = plan_transit_trip("City Hall", "The Beaches")
