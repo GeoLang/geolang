@@ -68,15 +68,25 @@ def test_walking_routes_use_the_pedestrian_profile(tool_outputs, itinera_request
     assert [request["profile"] for request in itinera_requests] == ["pedestrian"]
 
 
-@pytest.mark.parametrize("travel_mode", ["drive", "walk", "transit"])
+ROAD_MODES = "'driving', 'walking' or 'cycling'"
+ISOCHRONE_MODES = "'driving', 'walking', 'cycling' or 'transit'"
+
+
 @pytest.mark.parametrize(
-    ("schema", "places"),
+    ("schema", "places", "travel_mode", "modes"),
     [
-        (CalculateIsochronesArgs, {"place_name": "Leicester"}),
-        (ComputeRouteArgs, {"origin": "Leicester", "destination": "Derby"}),
-        (TradeAreaArgs, {"sites": "Leicester"}),
+        (CalculateIsochronesArgs, {"place_name": "Leicester"}, "drive", ISOCHRONE_MODES),
+        (CalculateIsochronesArgs, {"place_name": "Leicester"}, "walk", ISOCHRONE_MODES),
+        *[
+            (schema, places, travel_mode, ROAD_MODES)
+            for schema, places in [
+                (ComputeRouteArgs, {"origin": "Leicester", "destination": "Derby"}),
+                (TradeAreaArgs, {"sites": "Leicester"}),
+            ]
+            for travel_mode in ["drive", "walk", "transit"]
+        ],
     ],
 )
-def test_an_unknown_mode_is_refused(schema, places, travel_mode):
-    with pytest.raises(ValidationError, match="'driving', 'walking' or 'cycling'"):
+def test_an_unknown_mode_is_refused(schema, places, travel_mode, modes):
+    with pytest.raises(ValidationError, match=modes):
         schema(**places, travel_mode=travel_mode)

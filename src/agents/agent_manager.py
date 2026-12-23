@@ -48,6 +48,8 @@ PERSONA = (
     "'major' for driving 16–60 min (most logistics queries); "
     "'motorway' for driving >60 min or inter-city coverage. "
     "Never leave road_detail as 'auto' for driving queries — choose the right level yourself. "
+    "For how far bus, train, subway or public transport reaches, pass travel_mode='transit' and the "
+    "departure if they gave one. "
     # Population within catchment
     "When asked about population coverage within a travel-time zone, the answer is the total population "
     "INSIDE the isochrone polygon, not the population of the city itself. "

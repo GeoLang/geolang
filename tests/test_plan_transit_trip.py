@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import geopandas as gpd
 import pytest
 
-from src.agents.tools import plan_transit_trip as module
+from src.agents.tools import _transit
 from src.agents.tools.plan_transit_trip import plan_transit_trip
 from src.core.tool_failures import is_tool_failure
 from tests.geokode_fakes import fake_platform, geokode_hit, json_response
@@ -182,7 +182,7 @@ def test_without_a_departure_the_trip_leaves_now_in_the_time_zone_of_the_stops(
         def now(cls, tz=None):
             return datetime(2026, 12, 22, 3, 5, tzinfo=timezone.utc).astimezone(tz)
 
-    monkeypatch.setattr(module, "datetime", FixedClock)
+    monkeypatch.setattr(_transit, "datetime", FixedClock)
     requested = itinera(plan={"journeys": [trip(ride("22:10", "22:30"))]})
 
     result = plan_transit_trip("City Hall", "The Beaches")

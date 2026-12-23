@@ -1,15 +1,13 @@
-import os
 import re
-from datetime import datetime
 from typing import Optional
-from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import tool_output_path
 
-ITINERA_TIMEOUT_SECONDS = 30
+from ._transit import TransitUnavailable, time_now_at_the_stops, transit_answer
+
 MOST_TRIPS_LISTED = 3
 TRIP_COLOR = "#7950f2"
 PICKUP_NOTES = {2: "phone the agency to be picked up", 3: "arrange the pick-up with the driver"}
@@ -24,42 +22,6 @@ class PlanTransitTripArgs(BaseModel):
     )
     arrival: Optional[str] = Field(None, description="Arrive by, in place of departure.")
     output_filename: Optional[str] = None
-
-
-class TransitUnavailable(Exception):
-    pass
-
-
-def transit_answer(path: str, params: dict | None = None) -> dict:
-    import requests
-
-    base_url = os.environ.get("ITINERA_URL", "").rstrip("/")
-    if not base_url:
-        raise TransitUnavailable("ITINERA_URL is not set, so there are no timetables.")
-    try:
-        response = requests.get(
-            f"{base_url}/transit/{path}", params=params, timeout=ITINERA_TIMEOUT_SECONDS
-        )
-    # requests' own exceptions subclass OSError
-    except OSError as error:
-        raise TransitUnavailable(f"itinera is unreachable: {error}") from error
-    if response.ok:
-        return response.json()
-    try:
-        reason = response.json()["error"]
-    except (ValueError, KeyError):
-        reason = f"itinera answered HTTP {response.status_code}"
-    raise TransitUnavailable(reason)
-
-
-def time_now_at_the_stops() -> str:
-    feeds = transit_answer("feeds")
-    # itinera keeps the feeds loaded before when a new zip does not load
-    if not feeds["feeds"]:
-        if feeds["load_error"]:
-            raise TransitUnavailable(f"the timetables did not load: {feeds['load_error']}")
-        raise TransitUnavailable("no public transit timetable is loaded.")
-    return datetime.now(ZoneInfo(feeds["timezone"])).strftime("%Y-%m-%dT%H:%M")
 
 
 def clock(time: str, asked_date: str) -> str:

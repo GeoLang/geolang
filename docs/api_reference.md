@@ -235,7 +235,7 @@ The tool categories are:
 
 **Vector analysis**: `buffer_clip_dissolve`, `clip_layer`, `spatial_join`, `aggregate_by_region`, `cluster_points`, `spatial_autocorrelation` (Moran's I, LISA and Getis-Ord Gi* of a column, computed by geodukt), `regression` (OLS or geographically weighted regression of a column on others, computed by geodukt), `voronoi`, `find_nearest`, `compare_layers`.
 
-**Routing and accessibility**: `compute_route` (itinera where its extract covers both ends, public Valhalla otherwise), `plan_transit_trip` (up to three trips by public transit from the GTFS feeds loaded in itinera, with no other source), `calculate_isochrones` and `trade_area` (itinera where its extract covers the point, public Valhalla or a downloaded walk/cycle network otherwise; `trade_area` is one travel-time catchment per candidate site, with the population, competitors, anchors and census figures inside it), `service_gap`, `score_sites` (weighted criteria measured inside a travel time, or within 2 km for population and 1 km for the rest).
+**Routing and accessibility**: `compute_route` (itinera where its extract covers both ends, public Valhalla otherwise), `plan_transit_trip` (up to three trips by public transit from the GTFS feeds loaded in itinera, with no other source), `calculate_isochrones` (by road, or with `travel_mode` `transit` and a `departure` by the GTFS feeds in itinera, with no other source) and `trade_area` (by road, itinera where its extract covers the point, public Valhalla or a downloaded walk/cycle network otherwise; `trade_area` is one travel-time catchment per candidate site, with the population, competitors, anchors and census figures inside it), `service_gap`, `score_sites` (weighted criteria measured inside a travel time, or within 2 km for population and 1 km for the rest).
 
 **Terrain and raster**: `terrain_profile`, `query_zonal_population`, `assess_environmental_risk`, `generate_heatmap`.
 
@@ -286,6 +286,6 @@ Adding a tool takes one module in `src/agents/tools/` exporting `TOOL_FUNCTION` 
 | `PTOLEMY_URL` | `http://ptolemy:3000` | Ptolemy geodatabase (`ptolemy_query`). |
 | `PTOLEMY_API_TOKEN` | unset | Service-account bearer for `ptolemy_query` when the caller sent none. Read only with `GEOLANG_ALLOW_UNAUTHENTICATED` set. |
 | `GEOKODE_URL` | unset | geokode endpoint, the only geocoder. Unset, `geocode_place` answers from Natural Earth and every other tool that takes a place name refuses it. |
-| `ITINERA_URL` | unset | itinera endpoint. When set, `compute_route`, `calculate_isochrones` and `trade_area` try it first. `plan_transit_trip` needs it. |
+| `ITINERA_URL` | unset | itinera endpoint. When set, `compute_route`, `calculate_isochrones` and `trade_area` try it first. `plan_transit_trip` and the `transit` mode of `calculate_isochrones` need it. |
 | `TILETOPIA_URL` | `http://tiletopia:3000` | TileTopia endpoint (`list_tilesets`, `query_elements`). |
 | `GEODUKT_URL` | `http://geodukt:8080` | geodukt-server endpoint (`plan_workflow`, `run_workflow`, `list_workflow_operations`). |

@@ -1,0 +1,12 @@
+id = "transit-travel-time"
+prompt = "draw how far public transit gets from longitude -79.3806, latitude 43.6453 in bands 15,30 minutes, leaving on 22 December 2026 at 08:30"
+notes = "The departure has to be written as local time without an offset."
+
+[expect]
+action = "run"
+name = "analysis.travel_time"
+args = { lon = -79.3806, lat = 43.6453, bands = "15,30", profile = "transit", departure = "2026-12-22T08:30" }
+
+[tolerance]
+lon = 0.001
+lat = 0.001

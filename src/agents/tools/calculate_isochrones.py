@@ -1,28 +1,31 @@
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import tool_output_path
 
 from ._isochrones import isochrone_polygons
-from ._travel_modes import TravelMode
+from ._transit import TransitUnavailable, time_now_at_the_stops, transit_polygons
 
 
 class CalculateIsochronesArgs(BaseModel):
     place_name: str = Field(
         ...,
-        description="Place or address to start from, e.g. 'Canary Wharf, London'.",
+        description="Place or address, e.g. 'Canary Wharf, London'.",
     )
-    travel_mode: TravelMode = "walking"
+    travel_mode: Literal["driving", "walking", "cycling", "transit"] = "walking"
+    departure: Optional[str] = Field(
+        None,
+        description="With transit, local time e.g. 2026-12-22T08:30. Default now.",
+    )
     time_minutes: str = Field(
         "5,10,15",
-        description="Comma-separated time thresholds in minutes, e.g. '5,10,15'.",
+        description="Minutes, e.g. '5,10,15'.",
     )
     road_detail: str = Field(
         "auto",
         description=(
-            "Roads to download: 'full' has residential roads, for walking, cycling or "
-            "drives up to 15 min, 'major' for drives of 15 to 60 min, 'motorway' for over "
-            "60 min, 'auto' decides from travel_mode and time_minutes."
+            "Roads to download: 'full' for walking, cycling or drives up to 15 min, "
+            "'major' for drives of 15 to 60 min, 'motorway' for over 60 min, 'auto' decides."
         ),
     )
     output_filename: Optional[str] = Field(
@@ -37,10 +40,11 @@ def calculate_isochrones(
     time_minutes: str = "5,10,15",
     road_detail: str = "auto",
     output_filename: str = None,
+    departure: str | None = None,
 ) -> str:
     """
-    Walk, cycle, or drive time isochrones (catchment areas) around a location,
-    one polygon per time threshold.
+    Walk, cycle, drive or public transit time isochrones around a place,
+    one polygon per time.
     """
 
     import geopandas as gpd
@@ -53,6 +57,9 @@ def calculate_isochrones(
         return "Walking isochrones over 60 minutes cover too large an area. Use driving or reduce the time."
 
     driving = travel_mode.lower() == "driving"
+    by_transit = travel_mode == "transit"
+    if departure and not by_transit:
+        return f"ERROR: departure is for travel_mode transit, not {travel_mode}."
 
     location = geocode_point(place_name)
     if location is None:
@@ -70,7 +77,14 @@ def calculate_isochrones(
         output_filename = output_filename[:-5]
     output_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
 
-    features = isochrone_polygons(lat, lon, travel_mode, times, road_detail)
+    if by_transit:
+        try:
+            departure = departure or time_now_at_the_stops()
+            features = transit_polygons(lat, lon, times, departure)
+        except TransitUnavailable as error:
+            return f"ERROR: no public transit area: {error}"
+    else:
+        features = isochrone_polygons(lat, lon, travel_mode, times, road_detail)
     if isinstance(features, str):
         return features
     drawn_times = {feature["minutes"] for feature in features}
@@ -93,6 +107,11 @@ def calculate_isochrones(
         f"{len(gdf)} zones saved to outputs/{output_filename}.gpkg. "
         f"Center: lon={lon:.4f}, lat={lat:.4f}"
     )
+    if by_transit:
+        return (
+            f"Computed transit isochrones ({time_str} min) around {place_name} leaving at "
+            f"{departure.replace('T', ' ')} local time, using the timetables in itinera. {saved}"
+        )
     detail = features[0]["road_detail"]
     if detail == "itinera":
         return (
