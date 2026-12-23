@@ -11,14 +11,11 @@ import sys
 import threading
 from types import SimpleNamespace
 
-import geopandas as gpd
 import pytest
 import respx
 from pydantic import ValidationError
-from shapely.geometry import Point
 
 from src.agents.tools._geodukt import operation_runs_caller_code
-from src.agents.tools.export_to_gpkg import export_to_gpkg
 from src.agents.tools.list_workflow_operations import (
     ListWorkflowOperationsArgs,
     list_workflow_operations,
@@ -1105,14 +1102,7 @@ path = "combined.gpkg"
     assert plan["outputs"] == [f"outputs/{CALLER}/combined.gpkg"]
 
 
-def test_a_natural_earth_source_geodukt_refuses_can_be_copied_and_planned_again(tree, geodukt):
-    shared_path = "natural_earth/110m/ne_110m_rivers.shp"
-    (tree / shared_path).parent.mkdir(parents=True)
-    rivers = gpd.GeoDataFrame({"name": ["Thames"]}, geometry=[Point(0, 51)], crs="EPSG:4326")
-    rivers.to_file(tree / shared_path)
-    refusal = f"source 'rivers' names '{shared_path}', which is outside your own directory"
-    fake = geodukt(validate=(200, VALIDATED), run=(403, refusal))
-    manifest = """
+RIVERS_MANIFEST = """
 [[source]]
 name = "rivers"
 format = "shapefile"
@@ -1125,19 +1115,43 @@ format = "gpkg"
 path = "result.gpkg"
 """
 
-    with caller_directory_scope(CALLER):
-        plan_workflow(manifest)
-        press_approve(manifest)
-        refused = run_workflow(manifest)
-        export_to_gpkg(shared_path, "rivers.gpkg")
-        plan_workflow(manifest.replace("ne_110m_rivers.shp", "rivers.gpkg"))
 
-    assert refused.startswith("ERROR"), refused
+@pytest.fixture
+def shared_rivers_path(tree):
+    shared_path = "natural_earth/110m/ne_110m_rivers.shp"
+    (tree / shared_path).parent.mkdir(parents=True)
+    (tree / shared_path).touch()
+    return shared_path
+
+
+def test_a_shared_natural_earth_source_runs_in_place_after_one_approval(shared_rivers_path, geodukt):
+    fake = geodukt(validate=(200, VALIDATED), run=(200, RUN_RECORD))
+
+    with caller_directory_scope(CALLER):
+        plan_workflow(RIVERS_MANIFEST)
+        press_approve(RIVERS_MANIFEST)
+        ran = run_workflow(RIVERS_MANIFEST)
+
+    assert "run 7 completed" in ran
+    assert [path for path, _ in fake.calls] == ["/validate", "/run"]
+    posted = fake.calls[1][1]["manifest"]
+    assert f'path = "{shared_rivers_path}"' in posted
+    assert f'path = "outputs/{CALLER}/result.gpkg"' in posted
+
+
+def test_a_path_geodukt_refuses_is_not_reported_as_missing_credentials(shared_rivers_path, geodukt):
+    refusal = f"source 'rivers' names '{shared_rivers_path}', which is outside your own directory"
+    geodukt(validate=(200, VALIDATED), run=(403, refusal))
+
+    with caller_directory_scope(CALLER):
+        plan_workflow(RIVERS_MANIFEST)
+        press_approve(RIVERS_MANIFEST)
+        refused = run_workflow(RIVERS_MANIFEST)
+
+    assert refused.startswith("ERROR")
     assert refusal in refused
-    assert "export_to_gpkg" in refused
     assert "credentials" not in refused
-    assert f'path = "{shared_path}"' in fake.calls[1][1]["manifest"]
-    assert f'path = "outputs/{CALLER}/rivers.gpkg"' in fake.calls[2][1]["manifest"]
+    assert "export_to_gpkg" not in refused
 
 
 # ── a run only executes a manifest plan_workflow validated ───────────────────

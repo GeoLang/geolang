@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- 2026-12-22: `run_workflow` reads a shared natural earth file in place, with one approval. It
+  needs geodukt started with `--shared-source-root natural_earth`. The advice to copy the file
+  and plan again is gone.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

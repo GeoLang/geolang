@@ -99,29 +99,22 @@ def run_workflow(manifest_toml: str) -> str:
     # carries the per-step detail; a rejected manifest answers {"kind","message"}
     # and never ran a step
     is_record = isinstance(record, dict) and "status" in record
-    if resp.status_code == 403 and OUTSIDE_CALLER_DIRECTORY in error_detail(resp):
-        return (
-            f"ERROR: geodukt did not run the workflow: {error_detail(resp)}. It "
-            "reads only the user's own outputs and user_data here, so a shared "
-            "natural earth set has to be copied first. Call export_to_gpkg with "
-            "that file as dataset_path, then plan_workflow with the copy as the "
-            "source and format gpkg, and tell the user the new plan needs their "
-            "approval."
-        )
+    error_text = error_detail(resp)
+    path_was_refused = OUTSIDE_CALLER_DIRECTORY in error_text
     # a session with no credentials cannot execute. Say so as an instruction: a
     # bare 401 sends the model looking for another way to do the job, and it
     # finds sql_query and the raw geopandas tools, which is the opposite of the
     # reviewable plan the user is meant to approve
-    if resp.status_code in (401, 403):
+    if resp.status_code in (401, 403) and not path_was_refused:
         return (
             "ERROR: this session cannot execute workflows, it has no credentials "
-            f"for geodukt ({error_detail(resp)}). The plan itself is fine. Do NOT "
+            f"for geodukt ({error_text}). The plan itself is fine. Do NOT "
             "retry this, and do NOT fall back to sql_query, geopandas_api or "
             "pyqgis_api to do the work another way. Tell the user the plan is "
             "ready and that they approve it in the viewer to run it."
         )
     if resp.status_code >= 400 and not is_record:
-        return f"ERROR: geodukt failed to run the workflow: {error_detail(resp)}"
+        return f"ERROR: geodukt failed to run the workflow: {error_text}"
     if not is_record:
         return f"ERROR: geodukt returned a non-JSON response: {resp.text[:300]}"
 
