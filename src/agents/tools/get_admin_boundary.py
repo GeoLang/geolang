@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional
 from src.core.geodesic import geodesic_area_km2
+from src.core.layer_files import replace_geopackage
 from src.core.place_lookup import first_outlined_hit, geocode, osm_geometry
 from src.core.utils import tool_output_path
 
@@ -76,7 +77,7 @@ def get_admin_boundary(
 
     area_km2 = round(geodesic_area_km2(outline), 1)
 
-    gdf.to_file(output_path, driver="GPKG")
+    replace_geopackage(gdf, output_path)
 
     bounds = gdf.total_bounds  # minx, miny, maxx, maxy
     center_lon = round((bounds[0] + bounds[2]) / 2, 4)

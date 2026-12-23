@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional
 from src.core.geodesic import metric_crs_centred_on
-from src.core.layer_files import read_layer_file, write_derived_layer
+from src.core.layer_files import read_layer_file, replace_geopackage, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 WGS84 = "EPSG:4326"
@@ -69,7 +69,7 @@ def buffer_clip_dissolve(
     )
 
     if input_full is None:
-        buffer_gdf.to_crs(WGS84).to_file(output_path, driver="GPKG")
+        replace_geopackage(buffer_gdf.to_crs(WGS84), output_path)
         return (
             f"✅ Done!\n"
             f"Buffer polygon: {buffer_km}km around "

@@ -9,6 +9,7 @@ import json
 import pathlib
 import sys
 import threading
+import tomllib
 from types import SimpleNamespace
 
 import geopandas as gpd
@@ -269,6 +270,7 @@ class _FakeGeodukt:
         self.calls = []
         # kept apart from calls so the call assertions stay about the payload
         self.headers = []
+        self.write_sinks = None
 
     def _respond(self, url, payload=None, headers=None):
         path = url.rsplit("8080", 1)[-1] if "8080" in url else url
@@ -288,6 +290,8 @@ class _FakeGeodukt:
         return SimpleNamespace(status_code=status, text=text, json=as_json)
 
     def post(self, url, json=None, headers=None, timeout=None):
+        if self.write_sinks and url.endswith("/run"):
+            self.write_sinks(tomllib.loads(json["manifest"])["sink"])
         return self._respond(url, json, headers)
 
     def get(self, url, headers=None, timeout=None):
@@ -1455,12 +1459,8 @@ def test_a_sink_has_the_credits_and_datasets_of_the_sources_it_reads(geodukt, to
             ptolemy_attribution=[f"credit of {name}"],
             ptolemy_dataset_id=[f"dataset-{name}"],
         )
-    write(
-        "tagged.gpkg", "GPKG", "features", joined_ptolemy_attribution=["credit of zones"]
-    )
-    write("roads_copy.geojson", "GeoJSON", count=[1])
     steps = ("shops", "zones", "roads", "tagged", "tagged_file", "roads_file")
-    geodukt(
+    fake = geodukt(
         run=(
             200,
             {
@@ -1471,6 +1471,14 @@ def test_a_sink_has_the_credits_and_datasets_of_the_sources_it_reads(geodukt, to
             },
         )
     )
+
+    def write_sinks(sinks):
+        write(
+            "tagged.gpkg", "GPKG", "features", joined_ptolemy_attribution=["credit of zones"]
+        )
+        write("roads_copy.geojson", "GeoJSON", count=[1])
+
+    fake.write_sinks = write_sinks
     approve(JOIN_MANIFEST)
 
     result = run_workflow(JOIN_MANIFEST)
@@ -1483,3 +1491,69 @@ def test_a_sink_has_the_credits_and_datasets_of_the_sources_it_reads(geodukt, to
     roads = gpd.read_file(tool_outputs / "roads_copy.geojson")
     assert roads["ptolemy_attribution"].tolist() == ["credit of roads"]
     assert roads["ptolemy_dataset_id"].tolist() == ["dataset-roads"]
+
+
+def year_layer(year):
+    return gpd.GeoDataFrame({"year": [year]}, geometry=[Point(1, 2)], crs="EPSG:4326")
+
+
+def years_in(path):
+    return {
+        layer: gpd.read_file(path, layer=layer)["year"].tolist()
+        for layer in gpd.list_layers(path)["name"]
+    }
+
+
+def add_new_layer_to_sinks(sinks):
+    for sink in sinks:
+        year_layer(2024).to_file(
+            pathlib.Path(utils.EXEC_DIR) / sink["path"],
+            layer=sink.get("layer", "features"),
+            driver="GPKG",
+        )
+
+
+@pytest.fixture
+def stored_catchment(tool_outputs):
+    path = tool_outputs / "depot_catchment.gpkg"
+    year_layer(2023).to_file(path, layer="uploaded", driver="GPKG")
+    return path
+
+
+READS_ITS_SINK = MANIFEST.replace("geojson", "gpkg").replace("depots.gpkg", "depot_catchment.gpkg")
+NAMES_ITS_LAYER = MANIFEST + 'layer = "added"\n'
+
+
+@pytest.mark.parametrize(
+    ("manifest", "years"),
+    [
+        (MANIFEST, {"features": [2024]}),
+        (READS_ITS_SINK, {"features": [2024]}),
+        (NAMES_ITS_LAYER, {"uploaded": [2023], "added": [2024]}),
+    ],
+    ids=["replaces the file", "replaces its source", "adds the layer it names"],
+)
+def test_a_completed_run_onto_an_existing_geopackage(geodukt, stored_catchment, manifest, years):
+    fake = geodukt(run=(200, RUN_RECORD))
+    fake.write_sinks = add_new_layer_to_sinks
+    approve(manifest)
+
+    result = run_workflow(manifest)
+
+    assert years_in(stored_catchment) == years
+    assert list(stored_catchment.parent.iterdir()) == [stored_catchment]
+    [output] = report_of(result)["outputs"]
+    assert pathlib.Path(output["path"]).name == "depot_catchment.gpkg"
+
+
+@pytest.mark.parametrize("manifest", [MANIFEST, READS_ITS_SINK])
+def test_a_failed_run_keeps_the_geopackage_that_was_there(geodukt, stored_catchment, manifest):
+    fake = geodukt(run=(400, RUN_RECORD | {"status": {"Failed": "disk full"}}))
+    fake.write_sinks = add_new_layer_to_sinks
+    approve(manifest)
+
+    result = run_workflow(manifest)
+
+    assert result.startswith("ERROR"), result
+    assert years_in(stored_catchment) == {"uploaded": [2023]}
+    assert list(stored_catchment.parent.iterdir()) == [stored_catchment]

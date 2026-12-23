@@ -461,3 +461,35 @@ def test_a_two_way_street_is_counted_and_measured_once(monkeypatch, outputs):
     assert len(_read_output("roads")) == 2
     assert "Downloaded 2 roads features" in result, result
     assert f"Total length: {metres / 1000:,.1f} km." in result
+
+
+def test_tags_that_differ_only_in_case_are_all_saved(monkeypatch, outputs):
+    frame = _features([1]).assign(NAME=["WAY 1"], operator=["council"])
+    monkeypatch.setitem(sys.modules, "osmnx", _RecordingOsmnx(frame))
+    hit, relation, _ = _district(0.05)
+    _platform(monkeypatch, [hit], relation)
+
+    result = download_osm_data(
+        data_type="waterway=river", place_name="Town", output_filename="rivers"
+    )
+
+    saved = _read_output("rivers")
+    assert saved[["name", "NAME_1", "operator"]].values.tolist() == [
+        ["way 1", "WAY 1", "council"]
+    ]
+    assert "Key columns: name, NAME_1, operator" in result
+
+
+def test_the_reply_names_only_the_columns_that_could_be_saved(monkeypatch, outputs):
+    # the geometry column of a GPKG that GDAL writes is geom
+    frame = _features([1]).assign(geom=["a tag"], operator=["council"])
+    monkeypatch.setitem(sys.modules, "osmnx", _RecordingOsmnx(frame))
+    hit, relation, _ = _district(0.05)
+    _platform(monkeypatch, [hit], relation)
+
+    result = download_osm_data(
+        data_type="waterway=river", place_name="Town", output_filename="rivers"
+    )
+
+    columns = [c for c in _read_output("rivers").columns if c != "geometry"]
+    assert result.endswith(f"Key columns: {', '.join(columns)}")

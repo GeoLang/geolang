@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
@@ -8,7 +9,12 @@ from rasterio.transform import from_origin
 from shapely.geometry import Point
 
 from src.core.errors import LayerFileRefused
-from src.core.layer_files import open_raster_file, read_layer_file
+from src.core.layer_files import (
+    open_raster_file,
+    read_layer_file,
+    replace_geopackage,
+    unused_column_names,
+)
 
 NAMED_FILE_MARKER = "named-file-marker-4c1e"
 WRITE_DRIVER_BY_SUFFIX = {
@@ -138,3 +144,47 @@ def test_a_tif_holding_another_raster_format_is_not_opened(tmp_path):
 def test_a_raster_with_another_suffix_is_refused(tmp_path):
     with pytest.raises(LayerFileRefused):
         open_raster_file(written_raster(tmp_path / "grid.png", "PNG"))
+
+
+def parcels(year):
+    return gpd.GeoDataFrame({"year": [year]}, geometry=[Point(1, 2)], crs="EPSG:4326")
+
+
+def test_a_replaced_geopackage_has_only_the_new_layer(tmp_path):
+    path = tmp_path / "parcels.gpkg"
+    parcels(2023).to_file(path, driver="GPKG", layer="uploaded")
+
+    replace_geopackage(parcels(2024), path)
+
+    assert gpd.list_layers(path)["name"].tolist() == ["parcels"]
+    assert read_layer_file(path)["year"].tolist() == [2024]
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_a_failed_write_keeps_the_geopackage_that_was_there(tmp_path):
+    path = tmp_path / "parcels.gpkg"
+    parcels(2023).to_file(path, driver="GPKG")
+    repeated_column = parcels(2024)
+    repeated_column["Year"] = [2025]
+
+    with pytest.raises(Exception):
+        replace_geopackage(repeated_column, path)
+
+    assert read_layer_file(path)["year"].tolist() == [2023]
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_no_tool_writes_a_layer_file_directly():
+    tools = Path(__file__).resolve().parents[1] / "src" / "agents" / "tools"
+    sources = {path.name: path.read_text() for path in tools.glob("*.py")}
+
+    assert "clip_layer.py" in sources
+    assert [name for name, source in sources.items() if ".to_file(" in source] == []
+
+
+def test_unused_column_names_are_compared_without_case():
+    assert unused_column_names(["name", "area", "name"], ["Name", "name_2"]) == [
+        "name_3",
+        "area",
+        "name_4",
+    ]

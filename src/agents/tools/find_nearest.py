@@ -1,6 +1,10 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import read_layer_file, write_derived_layer
+from src.core.layer_files import (
+    read_layer_file,
+    unused_column_names,
+    write_derived_layer,
+)
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -91,16 +95,21 @@ def find_nearest(
         .reset_index(drop=True)
         .add_prefix("nearest_")
     )
-    result = (
-        origins.iloc[matched_rows].reset_index(drop=True).to_crs("EPSG:4326").join(nearest)
-    )
     matched_distances = distances[matched_rows, matched_ranks]
-    result["distance_m"] = matched_distances.round(1)
-    result["distance_km"] = (matched_distances / 1000).round(3)
-    result.columns = [
-        c if c == result.geometry.name else re.sub(r"[^\w]", "_", str(c))[:60]
-        for c in result.columns
-    ]
+    nearest["distance_m"] = matched_distances.round(1)
+    nearest["distance_km"] = (matched_distances / 1000).round(3)
+
+    def sanitised(column) -> str:
+        return re.sub(r"[^\w]", "_", str(column))[:60]
+
+    result = (
+        origins.iloc[matched_rows]
+        .reset_index(drop=True)
+        .to_crs("EPSG:4326")
+        .rename(columns=sanitised)
+    )
+    nearest.columns = unused_column_names(map(sanitised, nearest.columns), result.columns)
+    result = result.join(nearest)
 
     if not output_filename:
         origins_stem = os.path.splitext(os.path.basename(origins_path))[0][:14]
@@ -126,7 +135,8 @@ def find_nearest(
         f"{matched_origins} origins (k={k}). Distances: min "
         f"{matched_distances.min() / 1000:.2f}km, avg {matched_distances.mean() / 1000:.2f}km, "
         f"max {matched_distances.max() / 1000:.2f}km.{unmatched_note} "
-        f"Saved to outputs/{output_filename}.gpkg."
+        f"Each row has its distance in '{nearest.columns[-2]}' and "
+        f"'{nearest.columns[-1]}'. Saved to outputs/{output_filename}.gpkg."
     )
 
 

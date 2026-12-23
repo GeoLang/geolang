@@ -3,6 +3,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from src.core.layer_files import replace_geopackage
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import tool_output_path
 
@@ -82,7 +83,7 @@ def save_legs(trip: dict, filename: str) -> None:
         for number, leg in enumerate(trip["legs"], start=1)
     ]
     layer = gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:4326")
-    layer.to_file(tool_output_path("output_filename", filename), driver="GPKG")
+    replace_geopackage(layer, tool_output_path("output_filename", filename))
 
 
 def plan_transit_trip(

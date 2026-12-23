@@ -1,6 +1,11 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import read_layer_file, write_derived_layer
+from src.core.layer_files import (
+    is_source_column,
+    read_layer_file,
+    unused_column_names,
+    write_derived_layer,
+)
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -44,6 +49,7 @@ def spatial_join(
     like which schools fall inside the flood zone.
     """
     import os
+    import re
 
     import geopandas as gpd
 
@@ -70,15 +76,24 @@ def spatial_join(
     if how not in ("inner", "left"):
         how = "inner"
 
-    joined = gpd.sjoin(gdf_pts, gdf_poly, how=how, predicate="within")
+    # Sanitise column names for GPKG (max 60 chars, no special chars)
+    def sanitised(column) -> str:
+        return re.sub(r"[^\w]", "_", str(column))[:60]
+
+    points = gdf_pts.rename(columns=sanitised)
+    polygon_columns = [c for c in gdf_poly.columns if c != "geometry"]
+    added_columns = unused_column_names(
+        map(sanitised, polygon_columns), [*points.columns, "index_right"]
+    )
+    polygons = gdf_poly.rename(
+        columns=dict(zip(polygon_columns, added_columns, strict=True))
+    )
+
+    joined = gpd.sjoin(points, polygons, how=how, predicate="within")
     # sjoin repeats the row index of a feature for every polygon around it
     n_in = joined.index[joined["index_right"].notna()].nunique()
 
-    # Drop the index_right column added by sjoin
-    joined = joined.drop(
-        columns=[c for c in joined.columns if c.startswith("index_")],
-        errors="ignore",
-    )
+    joined = joined.drop(columns="index_right")
 
     if joined.empty:
         return (
@@ -95,21 +110,13 @@ def spatial_join(
     if output_filename.lower().endswith(".gpkg"):
         output_filename = output_filename[:-5]
 
-    # Sanitise column names for GPKG (max 60 chars, no special chars)
-    import re
-
-    joined.columns = [
-        re.sub(r"[^\w]", "_", str(c))[:60] if c != "geometry" else c
-        for c in joined.columns
-    ]
-
     output_path = tool_output_path(
         "output_filename", f"{output_filename}.gpkg"
     )
     write_derived_layer(joined, output_path, [gdf_pts, gdf_poly])
 
     n_total = len(gdf_pts)
-    poly_cols = [c for c in gdf_poly.columns if c != "geometry"][:5]
+    poly_cols = [c for c in added_columns if not is_source_column(c)][:5]
 
     repeated_note = (
         f"The layer has {len(joined)} rows, one for each polygon a feature is in. "

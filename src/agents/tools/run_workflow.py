@@ -9,6 +9,7 @@ viewer, are both refused before geodukt is called at all: see core's
 planned_manifests.
 """
 
+import os
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -24,9 +25,11 @@ from ._geodukt import (
     confine_manifest,
     error_detail,
     geodukt_url,
+    manifest_writing_to,
     parse_manifest,
     run_payload,
     source_values_by_sink,
+    unfinished_paths_of_sinks,
 )
 
 # geodukt writes this GeoPackage table when a sink has no layer
@@ -68,8 +71,6 @@ def run_workflow(manifest_toml: str) -> str:
     approved that plan in the viewer: an unplanned or unapproved manifest is
     refused here. If the user asked for a change, revise the manifest and call
     plan_workflow again instead."""
-    import json
-
     manifest, error = parse_manifest(manifest_toml)
     if error:
         return f"ERROR: {error}"
@@ -81,6 +82,23 @@ def run_workflow(manifest_toml: str) -> str:
         return NOT_PLANNED
     if not manifest_was_approved(manifest_toml):
         return NOT_APPROVED
+
+    # geodukt adds its table to an existing GPKG and readers open the first
+    unfinished_paths = unfinished_paths_of_sinks(manifest)
+    if unfinished_paths:
+        manifest_toml = manifest_writing_to(unfinished_paths, manifest, manifest_toml)
+    try:
+        return run_approved_manifest(manifest_toml, manifest, unfinished_paths)
+    finally:
+        for unfinished in unfinished_paths.values():
+            (Path(utils.EXEC_DIR) / unfinished).unlink(missing_ok=True)
+
+
+def run_approved_manifest(
+    manifest_toml: str, manifest: dict, unfinished_paths: dict[str, str]
+) -> str:
+    import json
+
     # a sink can replace a source file
     values_by_sink = source_values_by_sink(manifest)
 
@@ -142,9 +160,14 @@ def run_workflow(manifest_toml: str) -> str:
     }
     for out in written:
         values = values_by_sink[out["name"]]
-        path = Path(utils.EXEC_DIR) / out["path"]
+        path = Path(utils.EXEC_DIR) / unfinished_paths.get(out["path"], out["path"])
         if values and path.suffix.lower() in DRIVER_BY_SUFFIX:
             write_source_values(path, values, table_by_sink[out["name"]])
+    if completed:
+        for replaced, unfinished in unfinished_paths.items():
+            os.replace(
+                Path(utils.EXEC_DIR) / unfinished, Path(utils.EXEC_DIR) / replaced
+            )
 
     if completed:
         lines = [f'Workflow "{report["title"]}" run {report["id"]} completed.']

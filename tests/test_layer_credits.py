@@ -243,3 +243,29 @@ def test_credits_go_into_the_named_table_only(tmp_path):
     assert "ptolemy_attribution" not in gpd.read_file(path, layer="first").columns
     second = gpd.read_file(path, layer="second")
     assert second["ptolemy_attribution"].tolist() == [AREAS_CREDIT]
+
+
+@pytest.mark.parametrize("tool", TOOLS_WITH_TWO_LAYERS)
+def test_a_result_replaces_a_file_whose_layer_has_another_name(tool_outputs, tool):
+    write_inputs(tool_outputs, None, None)
+    gpd.GeoDataFrame({"old": [1]}, geometry=[AREA], crs="EPSG:4326").to_file(
+        tool_outputs / "result.gpkg", layer="uploaded", driver="GPKG"
+    )
+
+    TOOLS_WITH_TWO_LAYERS[tool]()
+
+    assert "old" not in gpd.read_file(tool_outputs / "result.gpkg").columns
+
+
+def test_a_tool_can_write_onto_its_input(tool_outputs):
+    write_inputs(tool_outputs, None, None)
+    (tool_outputs / "points.gpkg").unlink()
+    gpd.GeoDataFrame(
+        {"name": ["inside", "outside"]},
+        geometry=[Point(7.41, 43.72), Point(9, 9)],
+        crs="EPSG:4326",
+    ).to_file(tool_outputs / "points.gpkg", layer="uploaded", driver="GPKG")
+
+    clip_layer("points.gpkg", "areas.gpkg", "points")
+
+    assert gpd.read_file(tool_outputs / "points.gpkg")["name"].tolist() == ["inside"]

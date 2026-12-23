@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.layer_files import replace_geopackage
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import tool_output_path
 
@@ -239,8 +240,8 @@ def terrain_profile(
             ],
             crs="EPSG:4326",
         )
-        pts_gdf.to_file(out_path.replace(".png", "_points.gpkg"), driver="GPKG")
-        line_gdf.to_file(out_path.replace(".png", "_line.gpkg"), driver="GPKG")
+        replace_geopackage(pts_gdf, out_path.replace(".png", "_points.gpkg"))
+        replace_geopackage(line_gdf, out_path.replace(".png", "_line.gpkg"))
     except Exception:
         pass
 

@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.layer_files import replace_geopackage
 from src.core.place_lookup import geocode_batch
 from src.core.utils import tool_input_path, tool_output_path
 
@@ -147,7 +148,7 @@ def batch_geocode(
     output_path = tool_output_path(
         "output_filename", f"{output_filename}.gpkg"
     )
-    gdf.to_file(output_path, driver="GPKG")
+    replace_geopackage(gdf, output_path)
 
     fail_note = (
         f" Failed to geocode {len(failed)}: {'; '.join(failed[:5])}{'...' if len(failed) > 5 else ''}."

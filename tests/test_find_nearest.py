@@ -84,3 +84,16 @@ def test_nothing_is_saved_when_no_origin_has_a_target_in_range(outputs):
 
     assert "nothing was saved" in reply
     assert not (outputs / "near.gpkg").exists()
+
+
+def test_a_second_search_keeps_the_first_ones_columns(outputs):
+    find_nearest("schools.gpkg", "stops.gpkg", output_filename="near")
+
+    reply = find_nearest("near.gpkg", "schools.gpkg", output_filename="near")
+
+    assert "'distance_m_2' and 'distance_km_2'" in reply
+    rows = gpd.read_file(outputs / "near.gpkg").set_index("name")
+    assert rows.loc["school", "nearest_name"] == "close"
+    assert rows.loc["school", "nearest_name_2"] == "school"
+    assert rows.loc["school", "distance_m"] > 0
+    assert rows.loc["school", "distance_m_2"] == 0

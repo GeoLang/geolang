@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, replace_geopackage
 from src.core.utils import tool_input_path, tool_output_path
 
 from ._attribute_filter import attribute_filter_mask
@@ -84,9 +84,7 @@ def geopandas_api(
         log.append(f"After filter '{filter_query}': {len(filtered)} rows")
 
         output_name = output_path or "filtered.gpkg"
-        filtered.to_file(
-            tool_output_path("output_path", output_name), driver="GPKG"
-        )
+        replace_geopackage(filtered, tool_output_path("output_path", output_name))
         log.append(f"Saved to outputs/{output_name}")
         log.append("\n=== SUCCESS ===")
         return "\n".join(log) + (

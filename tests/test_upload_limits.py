@@ -3,6 +3,7 @@ import io
 import json
 import sys
 import zipfile
+from pathlib import Path
 
 import geopandas as gpd
 import httpx
@@ -804,3 +805,119 @@ def test_a_stored_layer_reports_that_the_expired_session_got_no_note(monkeypatch
     assert "expired" in response.json()["notify_error"]
     [stored] = get("alice", "/datasets").json()
     assert "notify_error" not in stored
+
+
+STORES_CSV = b"name,lat,lon\ndepot,2.0,1.0\n"
+
+
+def names_served(filename):
+    features = get("alice", f"/geojson/{filename}").json()["features"]
+    return [feature["properties"]["name"] for feature in features]
+
+
+def datasets_stored():
+    return [dataset["filename"] for dataset in get("alice", "/datasets").json()]
+
+
+@pytest.mark.parametrize(
+    ("filename", "good", "damaged"),
+    [
+        ("stores.geojson", geojson("kept"), b"not geodata"),
+        ("stores.csv", STORES_CSV.replace(b"depot", b"kept"), b"name,x,y\ndepot,500000,0\n"),
+    ],
+)
+def test_a_failed_upload_keeps_the_dataset_it_was_to_replace(
+    caller_directories, filename, good, damaged
+):
+    stored = upload("alice", filename, good).json()["filename"]
+
+    assert upload("alice", filename, damaged).status_code != 200
+
+    assert names_served(stored) == ["kept"]
+    assert datasets_stored() == [stored]
+    assert len(written_files(caller_directories)) == 1
+
+
+def test_an_upload_does_not_replace_a_dataset_of_another_filename(caller_directories):
+    package = geopackage(caller_directories)
+    assert upload("alice", "stores.gpkg", package).json()["filename"] == "stores.gpkg"
+
+    converted = upload("alice", "stores.csv", STORES_CSV).json()["filename"]
+
+    assert converted == "stores_2.gpkg"
+    assert names_served("stores.gpkg") == ["parcel"]
+    assert names_served(converted) == ["depot"]
+    assert datasets_stored() == ["stores.gpkg", "stores_2.gpkg"]
+
+    again = upload("alice", "stores.csv", STORES_CSV.replace(b"depot", b"moved")).json()
+    assert again["filename"] == converted
+    assert names_served(converted) == ["moved"]
+    assert len(written_files(caller_directories)) == 2
+
+
+def test_an_upload_stored_with_another_suffix_replaces_the_first(
+    caller_directories, tmp_path_factory
+):
+    projected = tmp_path_factory.mktemp("source") / "stores.geojson"
+    points(UTM_POINT, UTM_ZONE_17_NORTH, name=["depot"]).to_file(projected, driver="GeoJSON")
+    assert upload("alice", "stores.geojson", geojson()).json()["filename"] == "stores.geojson"
+
+    response = upload("alice", "stores.geojson", projected.read_bytes())
+
+    assert response.json()["filename"] == "stores.gpkg"
+    assert datasets_stored() == ["stores.gpkg"]
+    assert len(written_files(caller_directories)) == 1
+
+
+def test_an_upload_named_like_the_catalogue_is_stored_beside_it():
+    assert upload("alice", "catalogue.json", geojson()).json()["filename"] == "catalogue_2.json"
+
+    assert datasets_stored() == ["catalogue_2.json"]
+    assert names_served("catalogue_2.json") == ["parcel"]
+
+
+def test_a_drawing_replaces_only_the_drawing_of_its_name(caller_directories):
+    package = geopackage(caller_directories)
+    assert upload("alice", "stores.gpkg", package).json()["filename"] == "stores.gpkg"
+
+    first = draw("alice", "stores").json()["filename"]
+    again = draw("alice", "stores", padding=2).json()["filename"]
+    other = draw("alice", "stores?").json()["filename"]
+
+    assert [first, again, other] == ["stores_2.gpkg", "stores_2.gpkg", "stores_.gpkg"]
+    assert names_served("stores.gpkg") == ["parcel"]
+    assert names_served(first) == ["parcelxx"]
+    assert datasets_stored() == ["stores.gpkg", "stores_2.gpkg", "stores_.gpkg"]
+    assert draw("alice", "stores!").json()["filename"] == "stores__2.gpkg"
+    assert upload("alice", "stores.gpkg", package).json()["filename"] == "stores.gpkg"
+
+
+@pytest.mark.parametrize(
+    "save", [lambda: draw("alice", "zones"), lambda: upload("alice", "zones.csv", STORES_CSV)]
+)
+def test_a_dataset_does_not_take_the_name_of_a_tool_output(save):
+    with user_token_scope(mint(sub="alice")):
+        output = Path(utils.caller_outputs_dir()) / "zones.gpkg"
+    points(name=["tool result"]).to_file(output, driver="GPKG")
+
+    stored = save().json()["filename"]
+
+    assert stored == "zones_2.gpkg"
+    assert names_served("zones.gpkg") == ["tool result"]
+    assert names_served(stored) != ["tool result"]
+
+
+def test_a_failed_save_keeps_the_drawing_that_was_there(monkeypatch, caller_directories):
+    stored = draw("alice", "plot").json()["filename"]
+    write_bytes = Path.write_bytes
+
+    def half_written(path, content):
+        write_bytes(path, content[: len(content) // 2])
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_bytes", half_written)
+    with pytest.raises(OSError, match="disk full"):
+        draw("alice", "plot", padding=2)
+
+    assert names_served(stored) == ["parcel"]
+    assert len(written_files(caller_directories)) == 1

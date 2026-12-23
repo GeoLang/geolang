@@ -1,9 +1,11 @@
 from pydantic import BaseModel, Field
 from typing import Optional
 import os
+import tempfile
 import zipfile
+from pathlib import Path
 
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, replace_geopackage
 from src.core.utils import (
     natural_earth_dirs,
     natural_earth_download_directory,
@@ -54,7 +56,6 @@ NATURAL_EARTH_THEMES = ("cultural", "physical")
 def download_into(output_dir: str, scale: str, dataset: str) -> str | None:
     import requests
 
-    zip_path = os.path.join(output_dir, f"ne_{scale}_{dataset}.zip")
     os.makedirs(output_dir, exist_ok=True)
     for theme in NATURAL_EARTH_THEMES:
         response = requests.get(
@@ -71,14 +72,22 @@ def download_into(output_dir: str, scale: str, dataset: str) -> str | None:
     else:
         raise ValueError(f"Natural Earth has no {dataset} dataset at {scale}")
 
-    with open(zip_path, "wb") as f:
-        for chunk in response.iter_content(chunk_size=8192):
-            f.write(chunk)
+    with tempfile.TemporaryDirectory(dir=output_dir) as directory:
+        zip_path = Path(directory) / "download.zip"
+        with open(zip_path, "wb") as f:
+            for chunk in response.iter_content(chunk_size=8192):
+                f.write(chunk)
 
-    # extractall strips absolute paths and ".." segments from member names
-    with zipfile.ZipFile(zip_path, "r") as z:
-        z.extractall(output_dir)
-    os.remove(zip_path)
+        # extractall strips absolute paths and ".." segments from member names
+        extracted = Path(directory) / "extracted"
+        with zipfile.ZipFile(zip_path, "r") as z:
+            z.extractall(extracted)
+        parts = [part for part in extracted.rglob("*") if part.is_file()]
+        # a dataset is found by its .shp, so that part goes in last
+        for part in sorted(parts, key=lambda part: part.suffix == ".shp"):
+            destination = Path(output_dir) / part.relative_to(extracted)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            part.replace(destination)
 
     shp_path = os.path.join(output_dir, f"ne_{scale}_{dataset}.shp")
     if os.path.exists(shp_path):
@@ -147,7 +156,7 @@ def download_natural_earth_dataset(
         if not out_name.endswith(GPKG_EXTENSION):
             out_name += GPKG_EXTENSION
         out_path = tool_output_path("output_filename", out_name)
-        filtered.to_file(out_path, driver="GPKG")
+        replace_geopackage(filtered, out_path)
         return (
             f"✅ {verb} {scale} {dataset} and filtered to {len(filtered)} features "
             f"with {filter_query!r} → outputs/{out_name}"

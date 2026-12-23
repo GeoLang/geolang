@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one per line.
 
 ### Fixed
+- 2026-12-23: tools and workflows that write onto an existing GeoPackage replace it. They added a
+  second layer and the map showed the old one. A failed write or run keeps the old file.
+- 2026-12-23: a failed upload keeps the dataset it was meant to replace, and an upload or a drawing
+  replaces only the one made from the same filename or drawing name. Any other taken name is
+  stored as `<name>_2`. `/upload` replies with `uploaded_filename` and `/draw` with `drawing_name`.
+- 2026-12-23: `aggregate_by_region`, `spatial_join`, `find_nearest` and `voronoi` keep columns whose
+  names clash, and report the names they wrote.
+- 2026-12-23: `download_osm_data` keeps tags that differ only in case.
+- 2026-12-23: a damaged Natural Earth download is no longer taken for the dataset.
 - 2026-12-23: `/upload` answers 400 for a damaged or encrypted zip before anything is written
   or counted. It answered 500 and charged the daily budget.
 - 2026-12-23: `run_qgis_algorithm` and `run_workflow` write the credits of their input layers

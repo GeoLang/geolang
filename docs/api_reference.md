@@ -66,7 +66,7 @@ User-uploaded files for the tools to read. Uploads go into one directory per cal
 | `GET` | `/stats/{filename:path}` | Feature count, geometry type, polygon area, a category breakdown and numeric ranges for a vector layer. |
 | `GET` | `/geojson/{filename:path}` | A vector layer as GeoJSON in EPSG:4326. A file over 100 megabytes gets 413. |
 
-`/upload` takes a `file` field and an optional `thread_id`. The filename must end in `.geojson`, `.json`, `.gpkg`, `.zip` or `.csv`, in any letter case. Any other suffix, `.shz` included, gets 415 and nothing is written or charged. A file is read with the one GDAL driver its suffix names, so content in any other format is refused, and GDAL's `VRT`, `OGR_VRT` and `GDALG` drivers are skipped. A damaged or encrypted `.zip` gets 400 and nothing is written or charged. A `.zip` must hold exactly one `.shp` or `.gpkg`, and the layer is stored as `<zip name>.gpkg`. A `.csv` with lat and lon columns is converted to GPKG, and any other `.csv` is kept as a table, which `batch_geocode` reads as `input_csv_path`. A layer in another CRS is stored as `<name>.gpkg` in EPSG:4326. A layer whose coordinates are not longitude and latitude, and that names no CRS to convert them from, gets 400. With a `thread_id`, a note naming the dataset and its columns is appended to that sibyl session. When the session has expired or sibyl does not answer, the dataset is stored and the reply has the reason in `notify_error`.
+`/upload` takes a `file` field and an optional `thread_id`. The filename must end in `.geojson`, `.json`, `.gpkg`, `.zip` or `.csv`, in any letter case. Any other suffix, `.shz` included, gets 415 and nothing is written or charged. A file is read with the one GDAL driver its suffix names, so content in any other format is refused, and GDAL's `VRT`, `OGR_VRT` and `GDALG` drivers are skipped. A damaged or encrypted `.zip` gets 400 and nothing is written or charged. A `.zip` must hold exactly one `.shp` or `.gpkg`, and the layer is stored as `<zip name>.gpkg`. A `.csv` with lat and lon columns is converted to GPKG, and any other `.csv` is kept as a table, which `batch_geocode` reads as `input_csv_path`. A layer in another CRS is stored as `<name>.gpkg` in EPSG:4326. A layer whose coordinates are not longitude and latitude, and that names no CRS to convert them from, gets 400. Uploading a filename again replaces its dataset, and a failed upload leaves the stored one in place. When a different upload, a drawing or a file in the caller's outputs already has the stored name, the new dataset is stored as `<name>_2.<suffix>`. `filename` in the reply is the stored name and `uploaded_filename` the one sent. With a `thread_id`, a note naming the dataset and its columns is appended to that sibyl session. When the session has expired or sibyl does not answer, the dataset is stored and the reply has the reason in `notify_error`.
 
 ## Outputs and downloads
 
@@ -83,6 +83,8 @@ User-uploaded files for the tools to read. Uploads go into one directory per cal
 | `POST` | `/draw` | Save a GeoJSON feature drawn on the map as a GPKG dataset. |
 | `POST` | `/export-pdf` | Render a view to PDF with headless Chromium, written to the caller's outputs. |
 | `POST` | `/export-png` | Render a view to PNG the same way. |
+
+Saving a drawing under the same `name` again replaces it. When an upload, another drawing or a file in the caller's outputs has the filename, the drawing is stored as `<name>_2.gpkg`. `filename` in the reply is the stored name.
 
 `/draw` request, `thread_id` optional:
 ```json

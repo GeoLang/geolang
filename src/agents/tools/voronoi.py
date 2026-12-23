@@ -1,6 +1,10 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import read_layer_file, write_derived_layer
+from src.core.layer_files import (
+    read_layer_file,
+    unused_column_names,
+    write_derived_layer,
+)
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -68,6 +72,12 @@ def voronoi(
         gdf = gdf.copy()
         gdf["geometry"] = gdf.geometry.centroid
 
+    if label_col and label_col not in gdf.columns:
+        return (
+            f"input_path has no column '{label_col}'. "
+            f"It carries: {', '.join(c for c in gdf.columns if c != 'geometry')}."
+        )
+
     # Auto-detect label column
     if not label_col:
         for candidate in ("name", "NAME", "Name", "label", "title", "id"):
@@ -133,18 +143,18 @@ def voronoi(
             poly = poly.buffer(0)
         polygons.append(poly.intersection(clip_poly))
 
+    label_target = "name"
+    if label_col and label_col != "name":
+        [label_target] = unused_column_names(["name"], gdf.columns)
+
     # Build output GDF in metric CRS, then reproject to WGS84
     out_rows = []
     for i, poly in enumerate(polygons):
         if poly.area == 0:
             continue
-        row = {"geometry": poly}
-        if label_col and label_col in gdf.columns:
-            row["name"] = gdf.iloc[i][label_col]
-        # Copy all non-geometry columns
-        for col in gdf.columns:
-            if col != "geometry" and col != label_col:
-                row[col] = gdf.iloc[i][col]
+        row = {**gdf.iloc[i], "geometry": poly}
+        if label_col:
+            row[label_target] = gdf.iloc[i][label_col]
         out_rows.append(row)
 
     out_gdf = gpd.GeoDataFrame(out_rows, crs=metric_crs).to_crs("EPSG:4326")
@@ -175,7 +185,7 @@ def voronoi(
         if left_out
         else ""
     )
-    lbl_note = f" Labelled by '{label_col}'." if label_col else ""
+    lbl_note = f" Labelled by '{label_col}', in the column '{label_target}'." if label_col else ""
 
     return (
         f"Voronoi tessellation complete: {len(out_gdf)} cells from {len(gdf)} input points.{bnd_note}{left_out_note}{lbl_note} "

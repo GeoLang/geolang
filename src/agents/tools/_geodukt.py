@@ -8,6 +8,7 @@ from what /run will execute.
 
 import os
 import re
+import uuid
 from pathlib import Path
 
 from src.core import utils
@@ -31,6 +32,8 @@ OUTSIDE_CALLER_DIRECTORY = "which is outside your own directory"
 
 # mirrors SUPPORTED_FORMATS in geodukt-io/src/formats.rs
 SUPPORTED_FORMATS = "csv, geojson, geopackage (gpkg), shapefile (shp)"
+
+GEOPACKAGE_FORMATS = ("geopackage", "gpkg")
 
 # the charset geodukt allows in an operation name, so a manifest cannot name a
 # module outside this package
@@ -161,7 +164,10 @@ def confine_manifest(manifest_toml: str, parsed: dict) -> str:
             if not isinstance(entry, dict) or not entry.get("path"):
                 continue
             entry["path"] = confine_workflow_path("path", entry["path"], sink=sink)
+    return manifest_with_paths_of(parsed, manifest_toml)
 
+
+def manifest_with_paths_of(parsed: dict, manifest_toml: str) -> str:
     kind = None
     indexes = {"source": -1, "sink": -1}
     current = None
@@ -190,9 +196,9 @@ def confine_manifest(manifest_toml: str, parsed: dict) -> str:
                     f"{match.group(2)}{match.group(4)}{ending}"
                 )
         lines.append(line)
-    confined_toml = "".join(lines)
-    require_paths_were_rewritten(confined_toml, parsed)
-    return confined_toml
+    rewritten_toml = "".join(lines)
+    require_paths_were_rewritten(rewritten_toml, parsed)
+    return rewritten_toml
 
 
 def require_paths_were_rewritten(confined_toml: str, confined: dict) -> None:
@@ -206,6 +212,32 @@ def require_paths_were_rewritten(confined_toml: str, confined: dict) -> None:
                 f"write each {kind} as a [[{kind}]] table with its path on a line "
                 'of its own, as path = "<file>"'
             )
+
+
+def unfinished_paths_of_sinks(manifest: dict) -> dict[str, str]:
+    unfinished_paths = {}
+    for sink in manifest.get("sink") or []:
+        # a sink that names its layer adds it beside the layers already in the file
+        if sink.get("format") not in GEOPACKAGE_FORMATS or sink.get("layer"):
+            continue
+        path = Path(sink.get("path") or "")
+        if (Path(utils.EXEC_DIR) / path).is_file():
+            unfinished_paths[sink["path"]] = path.with_name(
+                f"{path.stem}.{uuid.uuid4().hex}{path.suffix}"
+            ).as_posix()
+    return unfinished_paths
+
+
+def manifest_writing_to(
+    unfinished_paths: dict[str, str], manifest: dict, manifest_toml: str
+) -> str:
+    sinks = [
+        sink | {"path": unfinished_paths.get(sink["path"], sink["path"])}
+        if sink.get("path")
+        else sink
+        for sink in manifest.get("sink") or []
+    ]
+    return manifest_with_paths_of(manifest | {"sink": sinks}, manifest_toml)
 
 
 def error_detail(resp) -> str:

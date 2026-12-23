@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.layer_files import replace_geopackage
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import tool_output_path
 
@@ -108,7 +109,7 @@ def compute_route(
                     output_path = tool_output_path(
                         "output_filename", f"{output_filename}.gpkg"
                     )
-                    gdf.to_file(output_path, driver="GPKG")
+                    replace_geopackage(gdf, output_path)
 
                     steps = data.get("steps", [])
                     turn_summary = [
@@ -275,7 +276,7 @@ def compute_route(
     output_path = tool_output_path(
         "output_filename", f"{output_filename}.gpkg"
     )
-    gdf.to_file(output_path, driver="GPKG")
+    replace_geopackage(gdf, output_path)
 
     # Build manoeuvre summary for primary route
     manoeuvres = primary_leg.get("maneuvers", [])

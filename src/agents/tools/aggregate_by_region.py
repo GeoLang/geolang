@@ -1,6 +1,10 @@
 from pydantic import BaseModel, Field
 from typing import Literal, Optional
-from src.core.layer_files import read_layer_file, write_derived_layer
+from src.core.layer_files import (
+    read_layer_file,
+    unused_column_names,
+    write_derived_layer,
+)
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -129,31 +133,33 @@ def aggregate_by_region(
     # sjoin puts the row index of the matched region in this column
     features_by_region = joined.groupby("index_right")
     feature_counts = features_by_region.size().to_frame("feature_count")
+    cols = []
+    missing_columns = []
     if agg_func == "count" or not agg_columns:
         aggregates = feature_counts
     else:
-        cols = [
-            c.strip()
-            for c in agg_columns.split(",")
-            if c.strip() and c.strip() in gdf_feat.columns
-        ]
+        requested = [c.strip() for c in agg_columns.split(",") if c.strip()]
+        cols = [c for c in requested if c in gdf_feat.columns]
+        missing_columns = [c for c in requested if c not in gdf_feat.columns]
         if not cols:
             available = [c for c in gdf_feat.columns if c != "geometry"]
             return (
                 f"None of the requested columns ({agg_columns}) found in features layer. "
                 f"Available columns: {', '.join(available[:15])}"
             )
-        aggregates = features_by_region[cols].agg(agg_func).join(feature_counts)
+        aggregates = pd.concat(
+            [features_by_region[cols].agg(agg_func), feature_counts], axis=1
+        )
 
-    out_gdf = gdf_reg.merge(
-        aggregates, left_index=True, right_index=True, how="left"
+    def sanitised(column) -> str:
+        return re.sub(r"[^\w]", "_", str(column))[:60]
+
+    out_gdf = gdf_reg.rename(columns=sanitised)
+    aggregates.columns = unused_column_names(
+        map(sanitised, aggregates.columns), out_gdf.columns
     )
-
-    # Sanitise column names
-    out_gdf.columns = [
-        re.sub(r"[^\w]", "_", str(c))[:60] if c != "geometry" else c
-        for c in out_gdf.columns
-    ]
+    *value_columns, count_column = aggregates.columns
+    out_gdf = out_gdf.join(aggregates)
 
     if not output_filename:
         reg_stem = os.path.splitext(os.path.basename(reg_full))[0][:16]
@@ -169,39 +175,30 @@ def aggregate_by_region(
 
     # Summary for response
     n_regions = len(out_gdf)
-    n_matched = int((out_gdf.get("feature_count", pd.Series([0])) > 0).sum())
+    regions_with_data = out_gdf[out_gdf[count_column] > 0]
+    n_matched = len(regions_with_data)
+    total = int(out_gdf[count_column].sum())
+    top_str = ""
+    if region_label_col:
+        top_str = ", ".join(
+            f"{row[sanitised(region_label_col)]} ({int(row[count_column])})"
+            for _, row in regions_with_data.nlargest(3, count_column).iterrows()
+        )
 
-    if "feature_count" in out_gdf.columns:
-        total = int(out_gdf["feature_count"].sum())
-        top3 = out_gdf.nlargest(3, "feature_count")
-        if (
-            region_label_col
-            and re.sub(r"[^\w]", "_", str(region_label_col))[:60] in out_gdf.columns
-        ):
-            lbl = re.sub(r"[^\w]", "_", str(region_label_col))[:60]
-            top_str = ", ".join(
-                f"{row[lbl]} ({int(row['feature_count'])})"
-                for _, row in top3.iterrows()
-                if pd.notna(row.get("feature_count"))
-            )
-        else:
-            top_str = ""
-    else:
-        total = len(joined)
-        top_str = ""
-
-    agg_col_note = (
-        f" Aggregated column(s): {agg_columns}."
-        if agg_columns and agg_func != "count"
-        else ""
+    aggregated = ", ".join(
+        f"'{written}' ({agg_func} of {source})"
+        for source, written in zip(cols, value_columns, strict=True)
     )
+    agg_col_note = f" Aggregated column(s): {aggregated}." if aggregated else ""
+    if missing_columns:
+        agg_col_note += f" Not in the features layer: {', '.join(missing_columns)}."
     top_note = f" Top regions: {top_str}." if top_str else ""
 
     return (
         f"{agg_func.capitalize()} of features per region: {n_matched}/{n_regions} regions have data, "
         f"{total} total features matched.{agg_col_note}{top_note} "
         f"Saved to outputs/{output_filename}.gpkg. "
-        f"Each region carries 'feature_count' as an attribute."
+        f"Each region carries its feature count in '{count_column}'."
     )
 
 

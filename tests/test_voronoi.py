@@ -53,3 +53,32 @@ def test_a_city_with_every_point_outside_is_still_covered(tool_outputs):
     cells = gpd.read_file(tool_outputs / "cells.gpkg")
     assert sorted(cells["name"]) == ["a", "b"]
     assert cells.geometry.area.sum() == pytest.approx(CITY.area, rel=1e-3)
+
+
+def write_numbered_hospitals(outputs):
+    gpd.GeoDataFrame(
+        {"code": ["n", "s", "e"], "name": ["north", "south", "east"]},
+        geometry=[Point(-0.10, 51.53), Point(-0.10, 51.47), Point(-0.06, 51.50)],
+        crs="EPSG:4326",
+    ).to_file(outputs / "hospitals.gpkg", driver="GPKG")
+
+
+def test_a_label_does_not_replace_the_name_column(tool_outputs):
+    write_numbered_hospitals(tool_outputs)
+
+    result = voronoi("hospitals.gpkg", label_col="code", output_filename="cells")
+
+    assert "Labelled by 'code', in the column 'name_2'" in result
+    cells = gpd.read_file(tool_outputs / "cells.gpkg")
+    assert cells["name"].tolist() == ["north", "south", "east"]
+    assert cells["code"].tolist() == cells["name_2"].tolist() == ["n", "s", "e"]
+
+
+def test_a_label_column_the_points_do_not_have_is_refused(tool_outputs):
+    write_numbered_hospitals(tool_outputs)
+
+    result = voronoi("hospitals.gpkg", label_col="beds", output_filename="cells")
+
+    assert "no column 'beds'" in result
+    assert "code, name" in result
+    assert not (tool_outputs / "cells.gpkg").exists()

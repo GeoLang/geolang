@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, replace_geopackage
 from src.core.utils import tool_input_path, tool_output_path
 
 from ._statistics import (
@@ -104,7 +104,7 @@ def spatial_autocorrelation(
         layer[column["name"]] = column["values"]
     default_stem = re.sub(r"[^\w]", "_", f"{value}_{method}")
     stem = (output_filename or default_stem).removesuffix(".gpkg")
-    layer.to_file(tool_output_path("output_filename", f"{stem}.gpkg"), driver="GPKG")
+    replace_geopackage(layer, tool_output_path("output_filename", f"{stem}.gpkg"))
 
     shaded = SHADED_COLUMNS[method]
     has_significant = any(

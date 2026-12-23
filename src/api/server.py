@@ -51,7 +51,11 @@ from ag_ui.encoder import EventEncoder
 import anyio.to_thread
 import httpx
 
-from src.core.layer_files import SHAPEFILE_SUFFIX, read_layer_file
+from src.core.layer_files import (
+    SHAPEFILE_SUFFIX,
+    read_layer_file,
+    replace_geopackage,
+)
 from src.agents.agent_manager import approval_route_only, load_external_tools
 from src.agents.workflows import get_progress_text, infer_ui_spec_from_text
 from src.api.live_document import (
@@ -108,6 +112,7 @@ from src.core.tool_executor import (
 from src.core.tool_failures import is_tool_failure
 from src.core.user_token import bearer_token, user_token_scope
 from src.core.utils import (
+    CATALOGUE_NAME,
     EXEC_DIR,
     LIVE_DATA_DIR,
     SIBYL_URL,
@@ -993,13 +998,41 @@ def in_longitude_latitude(layer, filename: str):
     return placed
 
 
-def store_dataset(uploaded_path: Path) -> dict:
+def stored_path_of(source_field: str, source_name: str) -> Path | None:
+    return next(
+        (
+            Path(EXEC_DIR) / entry["relative_path"]
+            for entry in load_catalogue()
+            if entry.get(source_field) == source_name
+        ),
+        None,
+    )
+
+
+def place_for_dataset(user_data: Path, name: str, replaced: Path | None) -> Path:
+    stem, suffix = os.path.splitext(name)
+    if replaced is not None and replaced.suffix == suffix:
+        return replaced
+    # a layer name is looked up in outputs before user_data
+    outputs = Path(caller_outputs_dir())
+    place, number = user_data / name, 2
+    while (
+        place.exists()
+        or (outputs / place.name).exists()
+        or place.name == CATALOGUE_NAME
+    ):
+        place = user_data / f"{stem}_{number}{suffix}"
+        number += 1
+    return place
+
+
+def store_dataset(uploaded_path: Path, user_data: Path) -> dict:
     import geopandas as gpd
     import pandas as pd
 
-    user_data = uploaded_path.parent
+    replaced = stored_path_of("uploaded_filename", uploaded_path.name)
     suffix = uploaded_path.suffix.lower()
-    with tempfile.TemporaryDirectory(dir=user_data) as unzipped:
+    with tempfile.TemporaryDirectory(dir=uploaded_path.parent) as unzipped:
         layer_path = uploaded_path
         if suffix == ".zip":
             layer_path = unzipped_layer(uploaded_path, Path(unzipped))
@@ -1008,10 +1041,15 @@ def store_dataset(uploaded_path: Path) -> dict:
             latitude = next((c for c in table if c.lower() in LATITUDE_COLUMNS), None)
             longitude = next((c for c in table if c.lower() in LONGITUDE_COLUMNS), None)
             if latitude is None or longitude is None:
+                stored_path = place_for_dataset(user_data, uploaded_path.name, replaced)
+                uploaded_path.replace(stored_path)
+                if replaced is not None and replaced != stored_path:
+                    replaced.unlink()
                 return {
                     "name": uploaded_path.stem,
-                    "filename": uploaded_path.name,
-                    "relative_path": str(uploaded_path.relative_to(Path(EXEC_DIR))),
+                    "filename": stored_path.name,
+                    "uploaded_filename": uploaded_path.name,
+                    "relative_path": str(stored_path.relative_to(Path(EXEC_DIR))),
                     "geometry_type": "Table without coordinates",
                     "crs": None,
                     "columns": list(table.columns),
@@ -1033,21 +1071,24 @@ def store_dataset(uploaded_path: Path) -> dict:
         )
         layer = in_longitude_latitude(layer, uploaded_path.name)
         if kept_as_uploaded:
-            stored_path = user_data / f"{uploaded_path.stem}{layer_path.suffix}"
+            stored_path = place_for_dataset(
+                user_data, f"{uploaded_path.stem}{layer_path.suffix}", replaced
+            )
             layer_path.replace(stored_path)
         else:
-            stored_path = user_data / f"{uploaded_path.stem}.gpkg"
-            # GDAL adds a second layer to an existing GPKG and readers open the first
-            stored_path.unlink(missing_ok=True)
+            stored_path = place_for_dataset(
+                user_data, f"{uploaded_path.stem}.gpkg", replaced
+            )
             # GDAL rejects repeated values in a column that has the name of the FID column
-            layer.to_file(stored_path, driver="GPKG", FID="feature_row")
-    if stored_path != uploaded_path:
-        uploaded_path.unlink()
+            replace_geopackage(layer, stored_path, FID="feature_row")
+    if replaced is not None and replaced != stored_path:
+        replaced.unlink()
 
     geometry_types = layer.geometry.geom_type.dropna().value_counts()
     return {
         "name": layer_path.stem,
         "filename": stored_path.name,
+        "uploaded_filename": uploaded_path.name,
         "relative_path": str(stored_path.relative_to(Path(EXEC_DIR))),
         "geometry_type": geometry_types.index[0] if len(geometry_types) else "Unknown",
         "crs": "EPSG:4326",
@@ -1113,16 +1154,18 @@ async def upload_dataset(
             if refusal is not None:
                 raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, refusal)
 
-            await save_upload(file, raw_path)
-
-        try:
-            # GDAL blocks for seconds on a large file
-            dataset = await asyncio.to_thread(store_dataset, raw_path)
-        except Exception as e:
-            raw_path.unlink(missing_ok=True)
-            if isinstance(e, HTTPException):
-                raise
-            raise HTTPException(500, f"Could not read file: {e}")
+            with tempfile.TemporaryDirectory(dir=user_data) as directory:
+                uploaded_path = Path(directory) / raw_path.name
+                await save_upload(file, uploaded_path)
+                try:
+                    # GDAL blocks for seconds on a large file
+                    dataset = await asyncio.to_thread(
+                        store_dataset, uploaded_path, Path(user_data)
+                    )
+                except HTTPException:
+                    raise
+                except Exception as e:
+                    raise HTTPException(500, f"Could not read file: {e}")
         add_to_catalogue(dataset)
 
         # Notify the agent about the new dataset
@@ -1307,8 +1350,8 @@ async def save_drawn_area(
     with user_token_scope(user_token):
         user_data = Path(caller_user_data_dir())
 
-        safe_name = re.sub(r"[^\w]", "_", drawing.name.strip())[:30] or "drawn_area"
-        gpkg_path = user_data / f"{safe_name}.gpkg"
+        drawing_name = drawing.name.strip()
+        safe_name = re.sub(r"[^\w]", "_", drawing_name)[:30] or "drawn_area"
 
         try:
             gdf, gpkg = await asyncio.to_thread(drawn_layer_and_geopackage, drawing.geojson)
@@ -1318,13 +1361,22 @@ async def save_drawn_area(
         refusal = upload_budget.spend(token_subject(user_token), gpkg.getbuffer().nbytes)
         if refusal is not None:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, refusal)
-        gpkg_path.write_bytes(gpkg.getvalue())
+        gpkg_path = place_for_dataset(
+            user_data,
+            f"{safe_name}.gpkg",
+            stored_path_of("drawing_name", drawing_name),
+        )
+        with tempfile.TemporaryDirectory(dir=user_data) as directory:
+            unfinished = Path(directory) / gpkg_path.name
+            unfinished.write_bytes(gpkg.getvalue())
+            unfinished.replace(gpkg_path)
 
         relative_path = str(gpkg_path.relative_to(Path(EXEC_DIR)))
         geom_types = gdf.geometry.geom_type.dropna().value_counts()
         metadata = {
             "name": safe_name,
             "filename": gpkg_path.name,
+            "drawing_name": drawing_name,
             "relative_path": relative_path,
             "geometry_type": geom_types.index[0] if len(geom_types) else "Unknown",
             "crs": "EPSG:4326",

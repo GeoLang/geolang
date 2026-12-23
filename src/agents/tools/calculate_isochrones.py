@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Literal, Optional
+from src.core.layer_files import replace_geopackage
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import tool_output_path
 
@@ -100,7 +101,7 @@ def calculate_isochrones(
         feature["place"] = place_name
 
     gdf = gpd.GeoDataFrame(features, crs="EPSG:4326")
-    gdf.to_file(output_path, driver="GPKG")
+    replace_geopackage(gdf, output_path)
 
     time_str = ", ".join(str(t) for t in sorted(times))
     saved = (

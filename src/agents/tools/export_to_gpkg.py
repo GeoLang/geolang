@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Optional
 
 from pydantic import BaseModel, Field
-from src.core.layer_files import read_layer_file
+from src.core.layer_files import read_layer_file, replace_geopackage
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -32,9 +32,7 @@ def export_to_gpkg(
 
     try:
         gdf = read_layer_file(resolved)
-        # GDAL adds a second layer to an existing GPKG and readers open the first
-        Path(output_path).unlink(missing_ok=True)
-        gdf.to_file(output_path, driver="GPKG", layer=layer_name)
+        replace_geopackage(gdf, output_path, layer=layer_name)
         return f"✅ Exported to GPKG successfully!\nPath: {output_path}\nFeatures: {len(gdf)}\nLayer name: {layer_name}"
     except Exception as e:
         return f"ERROR exporting to GPKG: {dataset_path}: {str(e)}"

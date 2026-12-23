@@ -260,3 +260,33 @@ def test_a_dataset_in_neither_directory_is_named(physical_rivers_only):
 
     assert result.startswith("ERROR")
     assert "Natural Earth has no rivers dataset at 110m" in result
+
+
+def test_a_damaged_download_is_not_taken_for_the_dataset(monkeypatch, tmp_path):
+    monkeypatch.setattr(utils, "EXEC_DIR", str(tmp_path))
+    monkeypatch.setattr(utils, "OUTPUTS_ROOT", str(tmp_path / "outputs"))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("ne_110m_lakes.shp", "shape")
+        archive.writestr("ne_110m_lakes.dbf", "attributes")
+    whole = buffer.getvalue()
+    contents = [whole.replace(b"attributes", b"attribXtes", 1), whole]
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda url, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            iter_content=lambda chunk_size, content=contents.pop(0): [content],
+        ),
+    )
+    directory = tmp_path / "natural_earth" / "110m"
+
+    damaged = download_natural_earth_dataset(dataset="lakes")
+    assert damaged.startswith("ERROR"), damaged
+    assert list(directory.iterdir()) == []
+
+    assert "Downloaded" in download_natural_earth_dataset(dataset="lakes")
+    assert sorted(part.name for part in directory.iterdir()) == [
+        "ne_110m_lakes.dbf",
+        "ne_110m_lakes.shp",
+    ]

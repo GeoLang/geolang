@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
+from src.core.layer_files import replace_geopackage
 from src.core.place_lookup import geocode_point, place_not_found
 from src.core.utils import tool_output_path
 
@@ -87,7 +88,7 @@ def query_elevation(place_name: str, output_filename: str = None) -> str:
     if output_filename.lower().endswith(".gpkg"):
         output_filename = output_filename[:-5]
     output_path = tool_output_path("output_filename", f"{output_filename}.gpkg")
-    gdf.to_file(output_path, driver="GPKG")
+    replace_geopackage(gdf, output_path)
 
     return (
         f"Elevation at {place_name}: {elevation_m:.1f}m above sea level. "

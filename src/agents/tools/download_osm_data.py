@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional
 from src.core.geodesic import geodesic_area_km2, geodesic_length_km
+from src.core.layer_files import replace_geopackage
 from src.core.place_lookup import (
     first_outlined_hit,
     geocode,
@@ -323,10 +324,11 @@ def download_osm_data(
             clean = "col_" + clean
         # Ensure uniqueness
         base, i = clean, 1
-        while clean in seen:
+        # GPKG column names are compared without case
+        while clean.lower() in seen:
             clean = f"{base}_{i}"
             i += 1
-        seen.add(clean)
+        seen.add(clean.lower())
         if clean != col:
             rename_map[col] = clean
     if rename_map:
@@ -341,7 +343,7 @@ def download_osm_data(
         return f"Downloaded data for {place_name} but no valid geometries found."
 
     try:
-        gdf.to_file(output_path, driver="GPKG")
+        replace_geopackage(gdf, output_path)
     except Exception:
         # Last resort: keep only name, geometry and a handful of safe columns
         keep = ["geometry"] + [
@@ -349,7 +351,8 @@ def download_osm_data(
             for c in ("name", "amenity", "shop", "building", "leisure")
             if c in gdf.columns
         ]
-        gdf[keep].to_file(output_path, driver="GPKG")
+        gdf = gdf[keep]
+        replace_geopackage(gdf, output_path)
 
     useful_cols = [c for c in gdf.columns if c not in ("geometry",)][:8]
     source = (

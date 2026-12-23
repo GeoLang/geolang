@@ -7,7 +7,7 @@ so downstream tools and emit_ui_spec can use them.
 """
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import ATTRIBUTION_COLUMN, DATASET_COLUMN
+from src.core.layer_files import ATTRIBUTION_COLUMN, DATASET_COLUMN, replace_geopackage
 from src.core.utils import tool_output_path
 
 
@@ -202,7 +202,7 @@ def ptolemy_query(
         if name.lower().endswith(".gpkg"):
             name = name[:-5]
         out_path = tool_output_path("output_filename", f"{name}.gpkg")
-        gdf.to_file(out_path, driver="GPKG")
+        replace_geopackage(gdf, out_path)
         bounds = gdf.total_bounds
         return (
             f"Exported {len(gdf)} features from Ptolemy branch {branch_id} "
@@ -261,7 +261,7 @@ def ptolemy_query(
         if name.lower().endswith(".gpkg"):
             name = name[:-5]
         out_path = tool_output_path("output_filename", f"{name}.gpkg")
-        gdf.to_file(out_path, driver="GPKG")
+        replace_geopackage(gdf, out_path)
         return (
             f"Fetched {len(gdf)} features from Ptolemy branch {branch_id} "
             f"in bbox ({min_lon},{min_lat},{max_lon},{max_lat}), "

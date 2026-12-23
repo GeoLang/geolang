@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import read_layer_file, write_derived_layer
+from src.core.layer_files import read_layer_file, replace_geopackage, write_derived_layer
 from src.core.utils import tool_input_path, tool_output_path
 
 
@@ -147,7 +147,7 @@ def cluster_points(
         output_filename = output_filename[:-5]
 
     pts_out = tool_output_path("output_filename", f"{output_filename}.gpkg")
-    gdf.to_file(pts_out, driver="GPKG")
+    replace_geopackage(gdf, pts_out)
 
     # Save hull layer
     hull_filename = f"{output_filename}_hulls"

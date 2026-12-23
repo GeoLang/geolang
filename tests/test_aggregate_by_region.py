@@ -66,3 +66,40 @@ def test_a_label_column_the_regions_do_not_have_is_refused(counties_and_towns):
 
     assert "no column 'county'" in result
     assert "name, state" in result
+
+
+def test_a_second_run_on_its_own_output_reports_the_columns_it_wrote(counties_and_towns):
+    aggregate_by_region(
+        "counties.gpkg", "towns.gpkg", agg_columns="population", output_filename="totals"
+    )
+
+    result = aggregate_by_region(
+        "totals.gpkg",
+        "towns.gpkg",
+        agg_columns="population, income",
+        agg_func="max",
+        output_filename="totals",
+    )
+
+    assert "2/3 regions have data, 3 total features matched" in result
+    assert "'population_2' (max of population)" in result
+    assert "Not in the features layer: income" in result
+    assert "feature count in 'feature_count_2'" in result
+    assert "Top regions: Washington (2), Washington (1)." in result
+    rows = gpd.read_file(counties_and_towns / "totals.gpkg").set_index("state")
+    ohio = rows.loc["OH"]
+    assert [ohio["population"], ohio["population_2"]] == [4200, 4000]
+    assert [ohio["feature_count"], ohio["feature_count_2"]] == [2, 2]
+
+
+def test_a_feature_count_column_can_be_aggregated(counties_and_towns):
+    aggregate_by_region("counties.gpkg", "towns.gpkg", output_filename="counts")
+
+    result = aggregate_by_region(
+        "counties.gpkg", "counts.gpkg", agg_columns="feature_count", output_filename="totals"
+    )
+
+    assert "'feature_count' (sum of feature_count)" in result
+    rows = gpd.read_file(counties_and_towns / "totals.gpkg")
+    assert rows["feature_count"].max() == 2
+    assert rows["feature_count_2"].max() == 1

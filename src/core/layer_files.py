@@ -1,5 +1,7 @@
 import json
+import os
 import sqlite3
+import tempfile
 from contextlib import closing
 from pathlib import Path
 
@@ -69,9 +71,32 @@ def is_source_column(name: str) -> bool:
     return any(column in name for column in SOURCE_COLUMNS)
 
 
+def replace_geopackage(frame, path, **write_options) -> None:
+    path = Path(path)
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        # GDAL adds a second layer to an existing GPKG and readers open the first
+        unfinished = Path(directory) / path.name
+        frame.to_file(unfinished, driver="GPKG", **write_options)
+        os.replace(unfinished, path)
+
+
 def write_derived_layer(frame, path, source_layers) -> None:
     frame = frame.drop(columns=[c for c in frame.columns if is_source_column(c)])
-    frame.assign(**source_values(source_layers)).to_file(path, driver="GPKG")
+    replace_geopackage(frame.assign(**source_values(source_layers)), path)
+
+
+def unused_column_names(names, used_names) -> list[str]:
+    # GPKG column names are compared without case
+    used = {name.lower() for name in used_names}
+    unused = []
+    for name in names:
+        candidate, number = name, 2
+        while candidate.lower() in used:
+            candidate = f"{name}_{number}"
+            number += 1
+        used.add(candidate.lower())
+        unused.append(candidate)
+    return unused
 
 
 def quoted_identifier(name: str) -> str:
