@@ -239,6 +239,8 @@ The tool categories are:
 
 **Routing and accessibility**: `compute_route` (itinera where its extract covers both ends, public Valhalla otherwise), `plan_transit_trip` (up to three trips by public transit from the GTFS feeds loaded in itinera, with no other source), `calculate_isochrones` (by road, or with `travel_mode` `transit` and a `departure` by the GTFS feeds in itinera, with no other source) and `trade_area` (by road, itinera where its extract covers the point, public Valhalla or a downloaded walk/cycle network otherwise; `trade_area` is one travel-time catchment per candidate site, with the population, competitors, anchors and census figures inside it), `service_gap`, `score_sites` (weighted criteria measured inside a travel time, or within 2 km for population and 1 km for the rest).
 
+`plan_transit_trip` with `wheelchair` keeps only step-free trips, and counts what was left out because its accessibility is unknown. Rides with live times are marked. Up to three alerts for whole agencies are listed above the trips, and up to three for single rides below them. An alert is in English when the agency has an English text, else in the first language it lists, and is cut after 300 characters.
+
 **Terrain and raster**: `terrain_profile`, `query_zonal_population`, `assess_environmental_risk`, `generate_heatmap`.
 
 **Platform services**: `ptolemy_query` (search of the published datasets, geodatabase datasets, branches and features), `list_tilesets` (TileTopia assets and catalogue), `query_elements` (the elements of an IFC model, from TileTopia), `sql_query` (in-browser DuckDB Spatial through a viewer command), `asset_readings` (what the sensors on the live map report, now or at a given time, from agora).

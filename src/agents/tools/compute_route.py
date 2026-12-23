@@ -12,10 +12,7 @@ class ComputeRouteArgs(BaseModel):
         ...,
         description="Start, as a place name or address, e.g. 'King's Cross, London'.",
     )
-    destination: str = Field(
-        ...,
-        description="End, as a place name or address.",
-    )
+    destination: str
     travel_mode: TravelMode = "driving"
     alternatives: bool = Field(
         False,

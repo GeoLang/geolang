@@ -328,6 +328,15 @@ def test_a_trip_by_bus_uses_the_timetable():
     assert not res.calls("compute_route")
 
 
+def test_a_trip_in_a_wheelchair_asks_for_step_free_trips():
+    res = run_prompt(
+        "I use a wheelchair. How do I get from Place d'Armes to Saint-Roman in Monaco by bus?"
+    )
+    planned = res.calls("plan_transit_trip")
+    assert planned, f"called {[n for n, _ in res.tool_calls]}"
+    assert parse_args(planned[-1]).get("wheelchair") is True, planned[-1]
+
+
 def viewer_request() -> dict:
     snapshot = json.loads((VIEWER_FIXTURES / "snapshot.json").read_text())
     catalogue = json.loads((VIEWER_FIXTURES / "catalogue.json").read_text())

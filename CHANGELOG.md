@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-23: `plan_transit_trip` has a `wheelchair` argument for step-free trips, and reports what
+  was left out because its accessibility is unknown.
+- 2026-12-23: `plan_transit_trip` marks rides with live times and quotes the agency's service
+  alerts, also when no trip is found.
 - 2026-12-23: files `ptolemy_query` writes have the dataset's id in a `ptolemy_dataset_id`
   column, and tools that make a layer from others write the ids of every input layer to it,
   one per line.

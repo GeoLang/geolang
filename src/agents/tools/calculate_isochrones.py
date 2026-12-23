@@ -18,10 +18,7 @@ class CalculateIsochronesArgs(BaseModel):
         None,
         description="With transit, local time e.g. 2026-12-22T08:30. Default now.",
     )
-    time_minutes: str = Field(
-        "5,10,15",
-        description="Minutes, e.g. '5,10,15'.",
-    )
+    time_minutes: str = "5,10,15"
     road_detail: str = Field(
         "auto",
         description=(

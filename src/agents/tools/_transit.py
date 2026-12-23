@@ -6,7 +6,9 @@ ITINERA_TIMEOUT_SECONDS = 30
 
 
 class TransitUnavailable(Exception):
-    pass
+    def __init__(self, reason: str, *, alerts: list[dict] | None = None):
+        super().__init__(reason)
+        self.alerts = alerts or []
 
 
 def transit_answer(path: str, params: dict | None = None) -> dict:
@@ -25,10 +27,12 @@ def transit_answer(path: str, params: dict | None = None) -> dict:
     if response.ok:
         return response.json()
     try:
-        reason = response.json()["error"]
-    except (ValueError, KeyError):
-        reason = f"itinera answered HTTP {response.status_code}"
-    raise TransitUnavailable(reason)
+        body = response.json()
+        reason = body["error"]
+    except (ValueError, KeyError) as error:
+        raise TransitUnavailable(f"itinera answered HTTP {response.status_code}") from error
+    # itinera sends alerts with a 404 only
+    raise TransitUnavailable(reason, alerts=body.get("alerts"))
 
 
 def time_now_at_the_stops() -> str:
