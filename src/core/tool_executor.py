@@ -74,6 +74,7 @@ TOOL_SCOPES = {
     "list_tilesets": (TILETOPIA_READ_SCOPE,),
     "query_elements": (TILETOPIA_READ_SCOPE,),
     "raster_op": (TILETOPIA_READ_SCOPE, TILETOPIA_RASTER_OPS_SCOPE),
+    "raster_values": (TILETOPIA_READ_SCOPE,),
     "run_workflow": (GEODUKT_RUN_SCOPE,),
     "spatial_autocorrelation": (GEODUKT_RUN_SCOPE,),
     "regression": (GEODUKT_RUN_SCOPE,),

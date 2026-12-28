@@ -180,6 +180,7 @@ The MCP token carries the private claim `geolang_use: "mcp"`, which only opens t
 | `list_tilesets` | `tiletopia:read` |
 | `query_elements` | `tiletopia:read` |
 | `raster_op` | `tiletopia:read`, `tiletopia:raster-ops` |
+| `raster_values` | `tiletopia:read` |
 | `asset_readings` | `agora:read` |
 | `run_workflow` | `geodukt:run` |
 
@@ -227,7 +228,7 @@ The same header names the map `asset_readings` answers about, so a question abou
 
 ## Tool catalogue
 
-47 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
+48 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
 their modules from disk for every manifest or execution request. `GET /tools` gives the
 available catalogue for this installation. A module whose dependencies are
 missing is omitted and logged. For example, `pyqgis_api` requires the QGIS
@@ -243,7 +244,7 @@ The tool categories are:
 
 `plan_transit_trip` with `wheelchair` keeps only step-free trips, and counts what was left out because its accessibility is unknown. Rides with live times are marked. Up to three alerts for whole agencies are listed above the trips, and up to three for single rides below them. An alert is in English when the agency has an English text, else in the first language it lists, and is cut after 300 characters.
 
-**Terrain and raster**: `terrain_profile`, `query_zonal_population`, `assess_environmental_risk`, `generate_heatmap`, `raster_op` (slope, contours, streams, visible ground and the other ops of TileTopia, on a user's raster or the platform's terrain).
+**Terrain and raster**: `terrain_profile`, `query_zonal_population`, `assess_environmental_risk`, `generate_heatmap`, `raster_op` (slope, contours, streams, visible ground and the other ops of TileTopia, on a user's raster or the platform's terrain), `raster_values` (cells of a user's rasters or of the platform's terrain, at a place, at the points of a layer, or as statistics per polygon).
 
 `raster_op` has no copy of the op list: `list` and `describe` read TileTopia's `GET /api/v1/raster-ops`. `run` starts the job, polls it every 2 seconds for at most 180, and answers with the result's asset id, summary and grid, and with a `__VIEWER_CMD__` that adds the result to the map. The result is a private asset of the caller and stays until it is deleted. When the job is unfinished after 180 seconds it goes on, and the answer has the asset id and the viewer action that shows it later. The answer has no asset name, and an error text from TileTopia loses its double underscores, because a file name can contain a marker line. All three actions need the editor or admin role.
 
@@ -297,5 +298,5 @@ Adding a tool takes one module in `src/agents/tools/` exporting `TOOL_FUNCTION` 
 | `PTOLEMY_API_TOKEN` | unset | Service-account bearer for `ptolemy_query` and `query_network` when the caller sent none. Read only with `GEOLANG_ALLOW_UNAUTHENTICATED` set. |
 | `GEOKODE_URL` | unset | geokode endpoint, the only geocoder. Unset, `geocode_place` answers from Natural Earth and every other tool that takes a place name refuses it. |
 | `ITINERA_URL` | unset | itinera endpoint. When set, `compute_route`, `calculate_isochrones` and `trade_area` try it first. `plan_transit_trip`, the `transit` mode of `calculate_isochrones` and `find_nearest` with `travel_mode` need it. |
-| `TILETOPIA_URL` | `http://tiletopia:3000` | TileTopia endpoint (`list_tilesets`, `query_elements`, `raster_op`). |
+| `TILETOPIA_URL` | `http://tiletopia:3000` | TileTopia endpoint (`list_tilesets`, `query_elements`, `raster_op`, `raster_values`). |
 | `GEODUKT_URL` | `http://geodukt:8080` | geodukt-server endpoint (`plan_workflow`, `run_workflow`, `list_workflow_operations`). |

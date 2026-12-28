@@ -289,6 +289,14 @@ SWEEP_ARGUMENTS: dict[str, ToolSample] = {
         },
         offline=True,
     ),
+    "raster_values": ToolSample(
+        args={
+            "rasters": [SWEEP_MISSING_ASSET_ID],
+            "longitude": SWEEP_CENTER_LON,
+            "latitude": SWEEP_CENTER_LAT,
+        },
+        expected_failure=f"no asset {SWEEP_MISSING_ASSET_ID}",
+    ),
     "list_tilesets": ToolSample(args={"category": "terrain"}),
     "query_elements": ToolSample(
         args={"asset_id": SWEEP_MISSING_ASSET_ID, "action": "properties"},

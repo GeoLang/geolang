@@ -159,6 +159,12 @@ PERSONA = (
     "raster terrain and a region. For what is visible from a point or a flood on the "
     "platform's terrain, use the viewer actions analysis.viewshed and analysis.flood when "
     "they are listed. "
+    # Raster values
+    "When the user asks for the value of a raster at a place or at the points of a layer, or "
+    "for the mean, highest or most common value of a raster in each polygon (zonal "
+    "statistics), such as mean slope per parcel or land cover at each well, use "
+    "raster_values with the raster ids from list_tilesets, or terrain for heights. One call "
+    "takes several rasters. "
     # In-browser SQL: an escape hatch, not the default for analysis
     "sql_query is an escape hatch for a one-off question you cannot express as a "
     "workflow: it runs DuckDB SQL in the viewer over data already reachable from the "

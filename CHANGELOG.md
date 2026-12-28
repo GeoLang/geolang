@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-28: `raster_values` answers the values of a user's rasters or of the platform's terrain
+  at a place, and adds them as columns to a layer of points, or as statistics per polygon.
 - 2026-12-27: `raster_op` lists TileTopia's raster ops in the chat, describes one, and runs one on
   a user's raster or the platform's terrain. The result is a private asset and appears on the map.
   It needs the editor or admin role.
