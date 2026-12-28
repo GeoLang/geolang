@@ -1,0 +1,8 @@
+id = "hull-around-sensors"
+prompt = "draw a concave hull around the Sensors layer, with no edge longer than 200 metres"
+notes = "The points are in a layer of the viewer, so this is the toolbox action and not a Python tool of the server."
+
+[expect]
+action = "run"
+name = "toolbox.run"
+args = { tool = "concave-hull", layer = "Sensors", distance = 200 }
