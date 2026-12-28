@@ -9,6 +9,7 @@ still runs no tools by itself: with `GEOLANG_EXECUTOR_URL` unset, every tool
 call in the suite runs in the test process.
 """
 
+import importlib
 import os
 import pathlib
 
@@ -24,6 +25,8 @@ os.environ.setdefault(UNAUTHENTICATED_ENV, "1")
 os.environ.setdefault(EXECUTOR_SECRET_ENV, "test-executor-secret")
 # a geocoder set in the shell would otherwise answer tests over the network
 os.environ.pop(GEOKODE_URL_ENV, None)
+# the api's preload thread otherwise imports the real osmnx over a test's fake in sys.modules
+importlib.import_module("osmnx")
 
 
 @pytest.fixture
