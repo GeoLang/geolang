@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-28: the chat repairs lines and areas, cuts areas with lines and draws the skeleton of areas
+  with the viewer action `toolbox.run`.
 - 2026-12-28: `satellite_images` maps vegetation, water, burned land, moisture, built-up land, ground
   temperature or radar from the clear satellite images of a period, the difference of two periods, a trend
   over years, an unusual year, one day without clouds, or the growing season.

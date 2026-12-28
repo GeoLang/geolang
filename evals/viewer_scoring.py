@@ -19,7 +19,7 @@ from evals.scoring import Check, Result, values_match
 # arguments that name something in the viewer state, where the id and the name
 # both reach the same thing
 IDENTIFIER_ARGUMENTS = frozenset(
-    {"layer", "project", "document", "feed", "dataset"}
+    {"layer", "second_layer", "project", "document", "feed", "dataset"}
 )
 RUN_ACTION = "run"
 VIEWER_CONTROL_TOOL = "viewer_control"

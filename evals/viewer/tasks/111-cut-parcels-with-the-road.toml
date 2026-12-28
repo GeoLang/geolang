@@ -1,0 +1,14 @@
+id = "cut-parcels-with-the-road"
+prompt = "split the Parcels where the line in New road runs through them"
+notes = "The areas are the layer and the lines are the second layer. split-lines is for cutting lines into pieces."
+
+[expect]
+action = "run"
+name = "toolbox.run"
+args = { tool = "cut-areas", layer = "Parcels", second_layer = "New road" }
+
+[snapshot]
+layers = [
+  { id = "lyr_parcels", name = "Parcels", kind = "agent", visible = true, opacity = 1 },
+  { id = "lyr_road", name = "New road", kind = "agent", visible = true, opacity = 1 },
+]

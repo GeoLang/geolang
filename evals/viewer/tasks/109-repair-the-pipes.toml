@@ -1,0 +1,14 @@
+id = "repair-the-pipes"
+prompt = "the ends of the lines in the Pipes layer do not quite meet. repair them where they are up to 1 metre apart, and leave the crossings uncut"
+notes = "The snap distance is the 1 metre. Crossings are cut unless the call says otherwise."
+
+[expect]
+action = "run"
+name = "toolbox.run"
+args = { tool = "repair-lines", layer = "Pipes", snap_distance = 1, cut_crossings = false }
+
+[snapshot]
+layers = [
+  { id = "lyr_parcels", name = "Parcels", kind = "agent", visible = true, opacity = 1 },
+  { id = "lyr_pipes", name = "Pipes", kind = "agent", visible = true, opacity = 1 },
+]

@@ -1,0 +1,8 @@
+id = "repair-the-parcels"
+prompt = "clean up the Parcels layer: close the slivers between neighbours that are narrower than 30 cm and fill holes of up to 5 square metres"
+notes = "Slivers between neighbours are closed by the snap distance of repair-areas, in metres."
+
+[expect]
+action = "run"
+name = "toolbox.run"
+args = { tool = "repair-areas", layer = "Parcels", snap_distance = 0.3, largest_hole = 5 }

@@ -1,0 +1,14 @@
+id = "skeleton-of-roofs"
+prompt = "draw the ridges and hips a roof would have over each outline in the Roof outlines layer"
+notes = "The skeleton of an area has the ridges, hips and valleys of a roof with equal slopes."
+
+[expect]
+action = "run"
+name = "toolbox.run"
+args = { tool = "skeleton", layer = "Roof outlines" }
+
+[snapshot]
+layers = [
+  { id = "lyr_parcels", name = "Parcels", kind = "agent", visible = true, opacity = 1 },
+  { id = "lyr_roofs", name = "Roof outlines", kind = "agent", visible = true, opacity = 1 },
+]
