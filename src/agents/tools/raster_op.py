@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from src.core.markers import VIEWER_COMMAND_MARKER
 from src.core.user_token import service_headers
 
+from ._raster_op_inputs import input_notes, settings_with_layers
 from ._tiletopia import tiletopia_url
 
 PLATFORM_TERRAIN = "terrain"
@@ -163,9 +164,13 @@ def _viewer_action(asset_id: str, asset_type: str, layer_name: str) -> dict:
 def _run_op(kind: str, raster: str, settings: str | None, options: dict) -> str:
     op = _published_op(kind)
     title = op["title"]
+    try:
+        filled = settings_with_layers(op, json.loads(settings or "{}"))
+    except ValueError as error:
+        raise RasterOpFailed(str(error)) from error
     body = {
         "input": PLATFORM_TERRAIN if raster == PLATFORM_TERRAIN else {"asset": raster},
-        "op": {**json.loads(settings or "{}"), "kind": kind},
+        "op": {**filled, "kind": kind},
         **{name: value for name, value in options.items() if value is not None},
     }
     started = tiletopia_answer("POST", "/raster-ops", body, RUN_REQUEST_TIMEOUT_SECONDS)
@@ -245,7 +250,8 @@ def raster_op(
         if action == "list":
             return _list_ops()
         if action == "describe":
-            return json.dumps(_published_op(op))
+            published = _published_op(op)
+            return json.dumps(published) + input_notes(published)
         return _run_op(op, raster, settings, options)
     except RasterOpFailed as error:
         return error_answer(error)

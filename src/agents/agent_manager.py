@@ -155,7 +155,7 @@ PERSONA = (
     # Raster ops
     "When the user asks for something computed from their DEM or another raster, or from the "
     "platform's terrain, such as slope, contours, streams, a watershed, visible ground, flood "
-    "depth or walking time, use raster_op with the raster's id from list_tilesets, or with "
+    "depth, walking time or cut and fill between two surveys, use raster_op with the raster's id from list_tilesets, or with "
     "raster terrain and a region. For what is visible from a point or a flood on the "
     "platform's terrain, use the viewer actions analysis.viewshed and analysis.flood when "
     "they are listed. "

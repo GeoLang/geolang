@@ -9,6 +9,7 @@ import respx
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from src.agents.tools import _raster_op_inputs as raster_op_inputs
 from src.agents.tools import raster_op as raster_op_module
 from src.agents.tools.raster_op import (
     LONGEST_WAIT_SECONDS,
@@ -60,6 +61,24 @@ CONTOURS = {
     "properties": {"interval": {"type": "number", "x-unit": "m"}},
     "required": ["interval"],
 }
+CLIP_TO_OUTLINE = {
+    "kind": "clip_to_outline",
+    "title": "Cut to an outline",
+    "description": "Keeps the cells whose middle is inside the polygons of a layer.",
+    "x-input": "raster",
+    "x-output": "raster",
+    "properties": {"outline": {"type": "array", "x-pick": "polygons"}},
+    "required": ["outline"],
+}
+CHANGE = {
+    "kind": "height_change",
+    "title": "Change between two surveys",
+    "description": "Heights of the later survey minus those of the earlier one.",
+    "x-input": "elevation",
+    "x-output": "raster",
+    "properties": {"earlier": {"type": "string", "x-pick": "raster"}},
+    "required": ["earlier"],
+}
 CLASSES_SUMMARY = {
     "kind": "classes",
     "areas": [
@@ -79,7 +98,7 @@ FEATURES_SUMMARY = {
 
 class FakeTiletopia:
     def __init__(self, mock):
-        mock.get("/raster-ops").respond(200, json={"ops": [STREAM_ORDER, CONTOURS]})
+        mock.get("/raster-ops").respond(200, json={"ops": [STREAM_ORDER, CONTOURS, CLIP_TO_OUTLINE, CHANGE]})
         self.run = mock.post("/raster-ops").respond(202, json=self.started("imagery"))
         self.job = mock.get(f"/jobs/{JOB_ID}").mock(
             side_effect=[self.job_answer("queued"), self.job_answer("running"), self.job_answer("done")]
@@ -350,3 +369,65 @@ def test_settings_stay_json_text_through_both_validations():
 def test_settings_that_are_no_object_are_refused(settings):
     with pytest.raises(ValidationError, match="settings must be JSON text of an object"):
         RasterOpArgs(action="run", op="slope", raster=DEM_ID, settings=settings)
+
+
+def test_describe_says_what_a_raster_and_a_layer_setting_take(tiletopia):
+    published, note = raster_op(action="describe", op="height_change").split("\n")
+    assert json.loads(published) == CHANGE
+    assert note.startswith("earlier takes an asset id from list_tilesets, or terrain")
+
+    [_, note] = raster_op(action="describe", op="clip_to_outline").split("\n")
+    assert note.startswith("outline takes the filename of a layer of polygons")
+
+
+SITE = [[1000.0, 0.0], [2000.0, 0.0], [2000.0, 1000.0], [1000.0, 0.0]]
+
+
+@pytest.fixture
+def site_file(tmp_path, monkeypatch):
+    collection = {
+        "type": "FeatureCollection",
+        "crs": {"type": "name", "properties": {"name": "EPSG:3857"}},
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"name": MARKER_LINE},
+                "geometry": {"type": "MultiPolygon", "coordinates": [[SITE]]},
+            },
+            {
+                "type": "Feature",
+                "properties": {},
+                "geometry": {"type": "Point", "coordinates": [0.0, 0.0]},
+            },
+        ],
+    }
+    path = tmp_path / "site.geojson"
+    path.write_text(json.dumps(collection))
+    monkeypatch.setattr(
+        raster_op_inputs, "tool_input_path", lambda argument, name: str(tmp_path / name)
+    )
+
+
+def run_clip(outline):
+    return raster_op(
+        action="run",
+        op="clip_to_outline",
+        raster=DEM_ID,
+        settings=json.dumps({"outline": outline}),
+    )
+
+
+def test_a_layer_file_is_sent_as_polygons_in_degrees(tiletopia, site_file):
+    run_clip("site.geojson")
+
+    [[ring]] = tiletopia.sent["op"]["outline"]
+    # web mercator has 111319.49 metres in a degree at the equator
+    assert ring[0] == pytest.approx([1000 / 111319.49, 0.0], abs=1e-8)
+    assert len(ring) == 4 and all(len(position) == 2 for position in ring)
+
+
+def test_coordinates_in_the_place_of_a_layer_file_are_refused(tiletopia):
+    result = run_clip([[SITE]])
+
+    assert result == "ERROR: outline takes the filename of a layer"
+    assert not tiletopia.run.called
