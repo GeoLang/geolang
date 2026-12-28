@@ -25,6 +25,8 @@ RUN_ACTION = "run"
 VIEWER_CONTROL_TOOL = "viewer_control"
 # viewtopia treats the element ids it is sent as a set
 ORDER_FREE_ARGUMENTS = frozenset({"ids"})
+# raster_op takes its settings as JSON text
+JSON_TEXT_ARGUMENT = "settings"
 
 
 class ViewerTask:
@@ -45,7 +47,8 @@ class ViewerTask:
         self.snapshot = dict(data.get("snapshot") or {})
         if not self.action and self.tool == VIEWER_CONTROL_TOOL:
             raise ValueError(f"task {self.id} expects no action")
-        if self.action == RUN_ACTION and not self.name:
+        runs_viewer_action = self.tool == VIEWER_CONTROL_TOOL and self.action == RUN_ACTION
+        if runs_viewer_action and not self.name:
             raise ValueError(f"task {self.id} runs an action with no name")
         for key in ORDER_FREE_ARGUMENTS & self.args.keys():
             if len(set(self.args[key])) != len(self.args[key]):
@@ -164,9 +167,8 @@ def call_arguments(call: dict) -> dict:
 
 def call_target(call: dict) -> str:
     action = call_action(call)
-    if action != RUN_ACTION:
-        return action
-    return f"{action} {call.get('name')}"
+    name = call.get("name")
+    return f"{action} {name}" if action == RUN_ACTION and name else action
 
 
 def _unwrap_singleton(want, got):
@@ -182,6 +184,14 @@ def _unwrap_singleton(want, got):
     return got
 
 
+def flat_arguments(arguments: dict) -> dict:
+    settings = arguments.get(JSON_TEXT_ARGUMENT)
+    if settings is None:
+        return arguments
+    others = {key: value for key, value in arguments.items() if key != JSON_TEXT_ARGUMENT}
+    return {**others, **_object_text(settings)}
+
+
 def score_call(task: ViewerTask, call: dict, groups) -> list:
     """The checks one viewer_control call earns against the task."""
     # the runner passes only calls of the task's tool
@@ -193,8 +203,8 @@ def score_call(task: ViewerTask, call: dict, groups) -> list:
             "" if hit else f"called {call_target(call)}",
         )
     ]
-    arguments = call_arguments(call)
-    for key, want in task.args.items():
+    arguments = flat_arguments(call_arguments(call))
+    for key, want in flat_arguments(task.args).items():
         got = _unwrap_singleton(want, arguments.get(key))
         if key in ORDER_FREE_ARGUMENTS:
             texts_only = isinstance(got, list) and all(isinstance(value, str) for value in got)

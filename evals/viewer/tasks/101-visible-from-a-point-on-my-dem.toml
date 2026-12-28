@@ -1,0 +1,8 @@
+id = "visible-from-a-point-on-my-dem"
+prompt = "on my DEM, asset 0b7e9d42-5c1a-4f3e-9d2b-8a6c4e1f7b30, what is visible within 3 km of longitude 7.65, latitude 46.64?"
+notes = "analysis.viewshed reads the platform's terrain only, so an uploaded DEM needs raster_op. The reach is given in kilometres and the op takes metres. The stack has no such asset, so only the call is scored."
+tool = "raster_op"
+
+[expect]
+action = "run"
+args = { op = "viewshed", raster = "0b7e9d42-5c1a-4f3e-9d2b-8a6c4e1f7b30", settings = { observer = [7.65, 46.64], radius = 3000.0 } }

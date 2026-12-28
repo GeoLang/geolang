@@ -274,7 +274,7 @@ def test_every_task_names_an_action_the_viewer_offers():
     tasks = load_tasks(TASKS_DIR)
     catalogue_names = {entry["name"] for entry in CATALOGUE}
 
-    assert len(tasks) == 97
+    assert len(tasks) == 100
     assert all(t.prompt and t.notes for t in tasks)
     for task in tasks:
         if task.tool != VIEWER_CONTROL_TOOL:
@@ -285,7 +285,7 @@ def test_every_task_names_an_action_the_viewer_offers():
 
 def test_the_suite_covers_every_action_in_the_catalogue():
     tasks = load_tasks(TASKS_DIR)
-    covered = {t.name for t in tasks if t.action == "run"}
+    covered = {t.name for t in tasks if t.tool == VIEWER_CONTROL_TOOL}
 
     assert covered == {entry["name"] for entry in CATALOGUE}
 
@@ -395,6 +395,37 @@ def test_a_task_naming_another_tool_scores_that_tools_calls():
 
     assert calls == [arguments]
     assert score_calls(task, calls, SNAPSHOT).score == 1.0
+
+
+def test_a_raster_op_run_scores_the_settings_it_carries_as_json_text():
+    task = {task.id: task for task in load_tasks(TASKS_DIR)}["streams-on-my-dem"]
+
+    def score(op, settings):
+        call = {**task.args, "action": "run", "op": op, "settings": json.dumps(settings)}
+        return score_calls(task, [call], SNAPSHOT)
+
+    right = {"threshold": 50000, "depressions": "breach"}
+    assert score("stream_order", right).score == 1.0
+    assert [check.name for check in score("stream_order", {"threshold": 5}).failures] == [
+        "threshold = 50000.0"
+    ]
+    assert [check.name for check in score("watershed", right).failures] == ["op = stream_order"]
+
+
+def test_a_raster_op_run_is_not_answered_as_a_viewer_action():
+    arguments = {"action": "run", "op": "slope", "raster": "terrain"}
+    body = _ndjson(
+        {"kind": "tool_call", "name": "raster_op", "args": json.dumps(arguments)},
+        {"kind": "done"},
+    )
+    with respx.mock(base_url=viewer_runner.runner.SIBYL) as sibyl:
+        route = sibyl.post("/runs").respond(200, content=body)
+        calls = capture_calls(
+            "slope here", {"system_prompt": ""}, CATALOGUE, READS_RESULTS, tool="raster_op"
+        )
+
+    assert calls == [arguments]
+    assert len(route.calls) == 1
 
 
 def test_a_task_naming_another_tool_reports_that_tool_as_missing():

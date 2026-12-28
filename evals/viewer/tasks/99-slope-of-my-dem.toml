@@ -1,0 +1,8 @@
+id = "slope-of-my-dem"
+prompt = "show me the slope of my DEM, asset 0b7e9d42-5c1a-4f3e-9d2b-8a6c4e1f7b30"
+notes = "Scores the raster_op call. The stack has no such asset, so the run is refused and nothing is drawn."
+tool = "raster_op"
+
+[expect]
+action = "run"
+args = { op = "slope", raster = "0b7e9d42-5c1a-4f3e-9d2b-8a6c4e1f7b30" }

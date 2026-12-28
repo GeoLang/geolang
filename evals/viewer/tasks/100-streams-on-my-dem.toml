@@ -1,0 +1,8 @@
+id = "streams-on-my-dem"
+prompt = "where do streams run on my DEM, asset 0b7e9d42-5c1a-4f3e-9d2b-8a6c4e1f7b30? number them by stream order and count a stream from 5 hectares of catchment"
+notes = "The catchment is given in hectares and the op takes m². The stack has no such asset, so only the call is scored."
+tool = "raster_op"
+
+[expect]
+action = "run"
+args = { op = "stream_order", raster = "0b7e9d42-5c1a-4f3e-9d2b-8a6c4e1f7b30", settings = { threshold = 50000.0 } }

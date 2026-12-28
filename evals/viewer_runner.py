@@ -119,6 +119,8 @@ def capture_calls(
     session as its own message, at most twice, as the viewer sends them.
     """
     calls = turn_calls(prompt, request, transcript, label, tool)
+    if tool != VIEWER_CONTROL_TOOL:
+        return calls
     every_call = list(calls)
     for _ in range(MAXIMUM_FOLLOW_UPS):
         reply = pending_reply(calls, catalogue, reads_results)
