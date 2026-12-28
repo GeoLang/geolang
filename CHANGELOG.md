@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-28: `query_network` answers traces, shortest paths, reach, separate parts and km positions on
+  the networks and roads saved from the viewer. `find_nearest` with `travel_mode` finds the nearest by road.
+- 2026-12-28: the chat sends requests for surfaces from points to the viewer action `analysis.surface`.
 - 2026-12-28: `raster_values` answers the values of a user's rasters or of the platform's terrain
   at a place, and adds them as columns to a layer of points, or as statistics per polygon.
 - 2026-12-27: `raster_op` lists TileTopia's raster ops in the chat, describes one, and runs one on
