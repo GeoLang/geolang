@@ -79,6 +79,15 @@ CHANGE = {
     "properties": {"earlier": {"type": "string", "x-pick": "raster"}},
     "required": ["earlier"],
 }
+RASTERIZE = {
+    "kind": "rasterize",
+    "title": "Shapes to raster",
+    "description": "Writes a number of each shape of a layer into the cells it covers.",
+    "x-input": "raster",
+    "x-output": "raster",
+    "properties": {"features": {"type": "array", "x-pick": "features"}},
+    "required": ["features"],
+}
 CLASSES_SUMMARY = {
     "kind": "classes",
     "areas": [
@@ -98,7 +107,7 @@ FEATURES_SUMMARY = {
 
 class FakeTiletopia:
     def __init__(self, mock):
-        mock.get("/raster-ops").respond(200, json={"ops": [STREAM_ORDER, CONTOURS, CLIP_TO_OUTLINE, CHANGE]})
+        mock.get("/raster-ops").respond(200, json={"ops": [STREAM_ORDER, CONTOURS, CLIP_TO_OUTLINE, CHANGE, RASTERIZE]})
         self.run = mock.post("/raster-ops").respond(202, json=self.started("imagery"))
         self.job = mock.get(f"/jobs/{JOB_ID}").mock(
             side_effect=[self.job_answer("queued"), self.job_answer("running"), self.job_answer("done")]
@@ -391,7 +400,7 @@ def site_file(tmp_path, monkeypatch):
         "features": [
             {
                 "type": "Feature",
-                "properties": {"name": MARKER_LINE},
+                "properties": {"name": MARKER_LINE, "cost": "3.5"},
                 "geometry": {"type": "MultiPolygon", "coordinates": [[SITE]]},
             },
             {
@@ -430,4 +439,30 @@ def test_coordinates_in_the_place_of_a_layer_file_are_refused(tiletopia):
     result = run_clip([[SITE]])
 
     assert result == "ERROR: outline takes the filename of a layer"
+    assert not tiletopia.run.called
+
+
+def run_rasterize(features):
+    settings = json.dumps({"features": features})
+    return raster_op(action="run", op="rasterize", raster=DEM_ID, settings=settings)
+
+
+def test_a_column_of_a_layer_is_sent_as_numbered_shapes(tiletopia, site_file):
+    run_rasterize({"layer": "site.geojson", "column": "cost"})
+    # the point has no cost
+    [area] = tiletopia.sent["op"]["features"]
+    assert area["value"] == 3.5
+    assert area["geometry"]["type"] == "MultiPolygon"
+
+
+def test_shapes_without_a_column_are_all_one(tiletopia, site_file):
+    run_rasterize({"layer": "site.geojson"})
+    assert [shape["value"] for shape in tiletopia.sent["op"]["features"]] == [1.0, 1.0]
+
+
+def test_a_column_without_numbers_is_refused_and_starts_nothing(tiletopia, site_file):
+    result = run_rasterize({"layer": "site.geojson", "column": "price"})
+    assert result == "ERROR: features: the layer has no column 'price', its columns are name, cost"
+    result = run_rasterize({"layer": "site.geojson", "column": "name"})
+    assert result == "ERROR: features: no shape has a number in the column 'name'"
     assert not tiletopia.run.called
