@@ -57,6 +57,7 @@ SWEEP_DOCUMENT_ID = "00000000-0000-4000-8000-000000000000"
 # no stack the sweep runs against has an ifc model, so query_elements is exercised
 # as far as tiletopia's answer about an asset that is not there
 SWEEP_MISSING_ASSET_ID = "00000000-0000-4000-8000-000000000001"
+SWEEP_MISSING_DATASET_ID = "00000000-0000-4000-8000-000000000002"
 SWEEP_CENTER_LON = 7.4225
 SWEEP_CENTER_LAT = 43.7345
 
@@ -295,6 +296,10 @@ SWEEP_ARGUMENTS: dict[str, ToolSample] = {
     ),
     "raster_op": ToolSample(args={"action": "list"}),
     "ptolemy_query": ToolSample(args={"action": "list_datasets"}),
+    "query_network": ToolSample(
+        args={"action": "parts", "dataset_id": SWEEP_MISSING_DATASET_ID},
+        expected_failure="404",
+    ),
     "asset_readings": ToolSample(
         args={"document_id": SWEEP_DOCUMENT_ID},
         expected_failure="no such document",

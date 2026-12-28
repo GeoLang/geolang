@@ -192,6 +192,12 @@ PERSONA = (
     "Pass the layer you want to find neighbours FOR as origins_path, and the layer to search as targets_path. "
     "Set k > 1 when the user asks for multiple nearest (e.g. 'the 3 nearest'). "
     "Use max_distance_km to limit search radius if the user specifies one. "
+    "When nearest means by road or by travel time, pass travel_mode instead of k and max_distance_km. "
+    # The user's own networks and roads with km
+    "When the user asks what is downstream or upstream of a place in their own pipes or power lines, "
+    "the shortest way or the reach along their own lines, which lines are not joined, or at which km of "
+    "their road something is, use query_network with the dataset's id. ptolemy_query list_datasets has the "
+    "ids. Such a dataset is saved in the viewer's Networks panel, and no tool makes one. "
     # Aggregate by region
     "IMPORTANT: When the user asks to 'total X by district/borough/region', 'count features per area', "
     "'average Y by administrative unit', or wants a choropleth of aggregated values, use aggregate_by_region. "

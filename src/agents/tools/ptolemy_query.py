@@ -7,12 +7,18 @@ so downstream tools and emit_ui_spec can use them.
 """
 from pydantic import BaseModel, Field
 from typing import Optional
-from src.core.layer_files import ATTRIBUTION_COLUMN, DATASET_COLUMN, replace_geopackage
+from src.core.layer_files import replace_geopackage
 from src.core.utils import tool_output_path
 
+from ._ptolemy import (
+    PTOLEMY_PAGE_FEATURES,
+    branch_features,
+    dataset_source_properties,
+    ptolemy_api,
+    ptolemy_headers,
+    ptolemy_json,
+)
 
-# ptolemy returns at most this many features per request, with no sign of the rest
-PTOLEMY_PAGE_FEATURES = 10_000
 EXPORT_MAXIMUM_FEATURES = 100_000
 # ptolemy lowers a larger limit to 200
 SEARCH_MAXIMUM_DATASETS = 200
@@ -42,25 +48,12 @@ class PtolemyQueryArgs(BaseModel):
         None, ge=1, description="Most features to fetch, all if omitted."
     )
     output_filename: Optional[str] = Field(
-        None, description="Output name, no extension."
+        None, description="No extension."
     )
 
 
-def _source_properties(api: str, branch_id: str, headers: dict) -> dict[str, str]:
-    import requests
-
-    branch = requests.get(f"{api}/branches/{branch_id}", headers=headers, timeout=15)
-    branch.raise_for_status()
-    dataset_id = branch.json()["dataset_id"]
-    metadata = requests.get(
-        f"{api}/datasets/{dataset_id}/metadata",
-        headers=headers,
-        timeout=15,
-    )
-    metadata.raise_for_status()
-    attribution = metadata.json()["attribution"]
-    credit = {ATTRIBUTION_COLUMN: attribution} if attribution else {}
-    return {DATASET_COLUMN: dataset_id, **credit}
+def _source_properties(branch_id: str) -> dict[str, str]:
+    return dataset_source_properties(ptolemy_json(f"/branches/{branch_id}")["dataset_id"])
 
 
 def ptolemy_query(
@@ -79,18 +72,10 @@ def ptolemy_query(
     Save features of the platform geodatabase, its shared versioned layers, as a
     file another tool reads, e.g. to buffer them.
     """
-    import os
-
-    base_url = os.environ.get("PTOLEMY_URL", "http://ptolemy:3000").rstrip("/")
-    api = f"{base_url}/api/v1"
-
-    from src.core.user_token import service_headers
-
-    # the person who asked wins; PTOLEMY_API_TOKEN is the service account a
-    # headless run falls back on
-    headers = service_headers("PTOLEMY_API_TOKEN")
-
     import requests
+
+    api = ptolemy_api()
+    headers = ptolemy_headers()
 
     if action == "search_datasets":
         box = (min_lon, min_lat, max_lon, max_lat)
@@ -164,21 +149,7 @@ def ptolemy_query(
         import geopandas as gpd
 
         most = min(limit or EXPORT_MAXIMUM_FEATURES, EXPORT_MAXIMUM_FEATURES)
-        features = []
-        # one more than asked for shows whether the branch has more
-        while len(features) <= most:
-            page_size = min(PTOLEMY_PAGE_FEATURES, most + 1 - len(features))
-            resp = requests.get(
-                f"{api}/branches/{branch_id}/export/geojson",
-                params={"limit": page_size, "offset": len(features)},
-                headers=headers,
-                timeout=60,
-            )
-            resp.raise_for_status()
-            page = resp.json()["features"]
-            features.extend(page)
-            if len(page) < page_size:
-                break
+        features = branch_features(branch_id, most)
         if not features:
             return f"Branch {branch_id} has no features."
         has_more = len(features) > most
@@ -189,7 +160,7 @@ def ptolemy_query(
                 "Fetch part of it with query_bbox, or pass a smaller limit."
             )
         features = features[:most]
-        source_properties = _source_properties(api, branch_id, headers)
+        source_properties = _source_properties(branch_id)
         # from_features drops each feature's top-level id
         for feature in features:
             feature["properties"] = {
@@ -248,7 +219,7 @@ def ptolemy_query(
                 "a smaller limit."
             )
         feats = feats[:limit]
-        source_properties = _source_properties(api, branch_id, headers)
+        source_properties = _source_properties(branch_id)
         records = []
         for f in feats:
             props = dict(f.get("properties") or {})

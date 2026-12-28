@@ -176,6 +176,7 @@ The MCP token carries the private claim `geolang_use: "mcp"`, which only opens t
 | Tool | Scope |
 |---|---|
 | `ptolemy_query` | `ptolemy:read` |
+| `query_network` | `ptolemy:read` |
 | `list_tilesets` | `tiletopia:read` |
 | `query_elements` | `tiletopia:read` |
 | `raster_op` | `tiletopia:read`, `tiletopia:raster-ops` |
@@ -226,7 +227,7 @@ The same header names the map `asset_readings` answers about, so a question abou
 
 ## Tool catalogue
 
-46 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
+47 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
 their modules from disk for every manifest or execution request. `GET /tools` gives the
 available catalogue for this installation. A module whose dependencies are
 missing is omitted and logged. For example, `pyqgis_api` requires the QGIS
@@ -236,7 +237,7 @@ The tool categories are:
 
 **Data acquisition**: `geocode_place` (geokode, then Natural Earth populated places), `batch_geocode`, `get_admin_boundary`, `download_natural_earth_dataset`, `download_osm_data` (refuses a place boundary over 50 km², `radius_m` searches around its centre instead), `download_population_grid`, `query_elevation`.
 
-**Vector analysis**: `buffer_clip_dissolve`, `clip_layer`, `spatial_join`, `aggregate_by_region`, `cluster_points`, `spatial_autocorrelation` (Moran's I, LISA and Getis-Ord Gi* of a column, computed by geodukt), `regression` (OLS or geographically weighted regression of a column on others, computed by geodukt), `voronoi`, `find_nearest`, `compare_layers`.
+**Vector analysis**: `buffer_clip_dissolve`, `clip_layer`, `spatial_join`, `aggregate_by_region`, `cluster_points`, `spatial_autocorrelation` (Moran's I, LISA and Getis-Ord Gi* of a column, computed by geodukt), `regression` (OLS or geographically weighted regression of a column on others, computed by geodukt), `voronoi`, `find_nearest` (straight line, or with `travel_mode` by travel time on itinera's roads, for up to 1,000 origins and 100 targets), `compare_layers`.
 
 **Routing and accessibility**: `compute_route` (itinera where its extract covers both ends, public Valhalla otherwise), `plan_transit_trip` (up to three trips by public transit from the GTFS feeds loaded in itinera, with no other source), `calculate_isochrones` (by road, or with `travel_mode` `transit` and a `departure` by the GTFS feeds in itinera, with no other source) and `trade_area` (by road, itinera where its extract covers the point, public Valhalla or a downloaded walk/cycle network otherwise; `trade_area` is one travel-time catchment per candidate site, with the population, competitors, anchors and census figures inside it), `service_gap`, `score_sites` (weighted criteria measured inside a travel time, or within 2 km for population and 1 km for the rest).
 
@@ -246,13 +247,13 @@ The tool categories are:
 
 `raster_op` has no copy of the op list: `list` and `describe` read TileTopia's `GET /api/v1/raster-ops`. `run` starts the job, polls it every 2 seconds for at most 180, and answers with the result's asset id, summary and grid, and with a `__VIEWER_CMD__` that adds the result to the map. The result is a private asset of the caller and stays until it is deleted. When the job is unfinished after 180 seconds it goes on, and the answer has the asset id and the viewer action that shows it later. The answer has no asset name, and an error text from TileTopia loses its double underscores, because a file name can contain a marker line. All three actions need the editor or admin role.
 
-**Platform services**: `ptolemy_query` (search of the published datasets, geodatabase datasets, branches and features), `list_tilesets` (TileTopia assets and catalogue), `query_elements` (the elements of an IFC model, from TileTopia), `sql_query` (in-browser DuckDB Spatial through a viewer command), `asset_readings` (what the sensors on the live map report, now or at a given time, from agora).
+**Platform services**: `ptolemy_query` (search of the published datasets, geodatabase datasets, branches and features), `query_network` (trace, shortest path, reach and separate parts of a network, and km positions on a road, both saved from the viewer's Networks panel), `list_tilesets` (TileTopia assets and catalogue), `query_elements` (the elements of an IFC model, from TileTopia), `sql_query` (in-browser DuckDB Spatial through a viewer command), `asset_readings` (what the sensors on the live map report, now or at a given time, from agora).
 
 **Workflows**: `list_workflow_operations` (geodukt transform catalogue), `plan_workflow` (validate a geodukt TOML manifest and emit the plan as a `__PLAN__` marker for approval), `run_workflow` (execute the approved manifest). Shared client code is in `_geodukt.py`, which the loader skips because of the leading underscore. Only `POST /workflow/approve` dispatches `approve_workflow.py` to record the user's approval.
 
 Every step of a `__PLAN__` payload carries `runs_caller_code`. It is true when the step's `operation` names a tool module that sets `TOOL_RUNS_CALLER_CODE = True`, so the plan panel can mark that step before the user approves. The tool's own declaration is the only source. geodukt rejects any operation it does not have, so the flag can only be true on a geodukt build without `/validate`, where the plan is `validated: false` and nothing checked the manifest.
 
-Files `ptolemy_query` writes have the dataset's id in `ptolemy_dataset_id` and its credit line in `ptolemy_attribution`. The tools that make a layer from others, `run_qgis_algorithm` and `run_workflow` write the values of every input layer to both columns, one per line. The last two do so for `.gpkg`, `.geojson` and `.json` outputs only.
+Files `ptolemy_query` and `query_network` write have the dataset's id in `ptolemy_dataset_id` and its credit line in `ptolemy_attribution`. The tools that make a layer from others, `run_qgis_algorithm` and `run_workflow` write the values of every input layer to both columns, one per line. The last two do so for `.gpkg`, `.geojson` and `.json` outputs only.
 
 **Export and discovery**: `export_to_gpkg`, `list_user_datasets`, `list_outputs`, `list_qgis_algorithms`, `check_qgis_status`, `run_qgis_algorithm`.
 
@@ -292,9 +293,9 @@ Adding a tool takes one module in `src/agents/tools/` exporting `TOOL_FUNCTION` 
 | `GEOLANG_TOOL_TIMEOUT_SECONDS` | `840` | Executor only. How long a tool run may take before its worker is killed. The wait for a turn is not counted. |
 | `GEOLANG_TOOL_MAX_CONCURRENT` | `2` | Executor only. Tool runs in flight. A call past this waits up to 120 seconds for its turn, then is told the service is busy. `viewer_control`, `sql_query` and `list_outputs` do not count. Keep it at or below the executor's CPU count. |
 | `APP_BASE_URL` | `http://localhost:8080` | URL Playwright loads for `/export-pdf` and `/export-png`. |
-| `PTOLEMY_URL` | `http://ptolemy:3000` | Ptolemy geodatabase (`ptolemy_query`). |
-| `PTOLEMY_API_TOKEN` | unset | Service-account bearer for `ptolemy_query` when the caller sent none. Read only with `GEOLANG_ALLOW_UNAUTHENTICATED` set. |
+| `PTOLEMY_URL` | `http://ptolemy:3000` | Ptolemy geodatabase (`ptolemy_query`, `query_network`). |
+| `PTOLEMY_API_TOKEN` | unset | Service-account bearer for `ptolemy_query` and `query_network` when the caller sent none. Read only with `GEOLANG_ALLOW_UNAUTHENTICATED` set. |
 | `GEOKODE_URL` | unset | geokode endpoint, the only geocoder. Unset, `geocode_place` answers from Natural Earth and every other tool that takes a place name refuses it. |
-| `ITINERA_URL` | unset | itinera endpoint. When set, `compute_route`, `calculate_isochrones` and `trade_area` try it first. `plan_transit_trip` and the `transit` mode of `calculate_isochrones` need it. |
+| `ITINERA_URL` | unset | itinera endpoint. When set, `compute_route`, `calculate_isochrones` and `trade_area` try it first. `plan_transit_trip`, the `transit` mode of `calculate_isochrones` and `find_nearest` with `travel_mode` need it. |
 | `TILETOPIA_URL` | `http://tiletopia:3000` | TileTopia endpoint (`list_tilesets`, `query_elements`, `raster_op`). |
 | `GEODUKT_URL` | `http://geodukt:8080` | geodukt-server endpoint (`plan_workflow`, `run_workflow`, `list_workflow_operations`). |

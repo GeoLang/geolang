@@ -70,6 +70,7 @@ SCOPE_SOURCE_ROLES = {
 
 TOOL_SCOPES = {
     "ptolemy_query": (PTOLEMY_READ_SCOPE,),
+    "query_network": (PTOLEMY_READ_SCOPE,),
     "list_tilesets": (TILETOPIA_READ_SCOPE,),
     "query_elements": (TILETOPIA_READ_SCOPE,),
     "raster_op": (TILETOPIA_READ_SCOPE, TILETOPIA_RASTER_OPS_SCOPE),

@@ -32,6 +32,7 @@ TOOL_PROGRESS = {
     "batch_geocode": lambda a: "Geocoding addresses…",
     "get_admin_boundary": lambda a: f"Fetching boundary for {a.get('place_name', 'location')}…",
     "generate_heatmap": lambda a: f"Generating density heatmap for {a.get('place_name', 'location')}…",
+    "query_network": lambda a: f"Working out the {a.get('action', 'network')} on your own lines…",
     "find_nearest": lambda a: f"Finding nearest {a.get('targets_path', 'features').split('/')[-1].replace('.gpkg','')} for {a.get('origins_path', 'origins').split('/')[-1].replace('.gpkg','')}…",
     "aggregate_by_region": lambda a: f"Aggregating {a.get('features_path', 'features').split('/')[-1].replace('.gpkg','')} by region ({a.get('agg_func', 'sum')})…",
     "service_gap": lambda a: f"Analysing service gaps for {a.get('service_path', 'service')} in {a.get('place_name', 'area')}…",
