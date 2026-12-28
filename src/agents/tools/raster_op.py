@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from src.core.markers import VIEWER_COMMAND_MARKER
 from src.core.user_token import service_headers
 
-from ._raster_op_inputs import input_notes, settings_with_layers
+from ._raster_op_inputs import input_notes, settings_with_layers, shapes_left_out
 from ._tiletopia import tiletopia_url
 
 PLATFORM_TERRAIN = "terrain"
@@ -165,7 +165,9 @@ def _run_op(kind: str, raster: str, settings: str | None, options: dict) -> str:
     op = _published_op(kind)
     title = op["title"]
     try:
-        filled = settings_with_layers(op, json.loads(settings or "{}"))
+        given = json.loads(settings or "{}")
+        filled = settings_with_layers(op, given)
+        left_out = shapes_left_out(op, given, filled)
     except ValueError as error:
         raise RasterOpFailed(str(error)) from error
     body = {
@@ -174,7 +176,10 @@ def _run_op(kind: str, raster: str, settings: str | None, options: dict) -> str:
         **{name: value for name, value in options.items() if value is not None},
     }
     started = tiletopia_answer("POST", "/raster-ops", body, RUN_REQUEST_TIMEOUT_SECONDS)
-    return result_of(started, kind, title, {"op": kind, "description": op["description"]})
+    about = {"op": kind, "description": op["description"]}
+    if left_out:
+        about["shapes_left_out"] = left_out
+    return result_of(started, kind, title, about)
 
 
 def result_of(started: dict, label: str, title: str, about: dict) -> str:
@@ -202,6 +207,8 @@ def result_of(started: dict, label: str, title: str, about: dict) -> str:
         reason = f": {job['error']}" if job["error"] else ""
         raise RasterOpFailed(f"{label} ended as {job['status']}{reason}")
 
+    # class names come from a user's file, and viewer markers start with two underscores
+    numbers = json.loads(re.sub("_{2,}", "_", json.dumps(numbers)))
     answer = {
         "asset_id": asset_id,
         **about,

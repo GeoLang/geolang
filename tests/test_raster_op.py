@@ -88,6 +88,15 @@ RASTERIZE = {
     "properties": {"features": {"type": "array", "x-pick": "features"}},
     "required": ["features"],
 }
+LAND_COVER = {
+    "kind": "land_cover",
+    "title": "Land cover from examples",
+    "description": "A map of classes, learned from places where you know the class.",
+    "x-input": "raster",
+    "x-output": "raster",
+    "properties": {"examples": {"type": "array", "x-pick": "class_features"}},
+    "required": ["examples"],
+}
 CLASSES_SUMMARY = {
     "kind": "classes",
     "areas": [
@@ -107,12 +116,12 @@ FEATURES_SUMMARY = {
 
 class FakeTiletopia:
     def __init__(self, mock):
-        mock.get("/raster-ops").respond(200, json={"ops": [STREAM_ORDER, CONTOURS, CLIP_TO_OUTLINE, CHANGE, RASTERIZE]})
+        mock.get("/raster-ops").respond(200, json={"ops": [STREAM_ORDER, CONTOURS, CLIP_TO_OUTLINE, CHANGE, RASTERIZE, LAND_COVER]})
         self.run = mock.post("/raster-ops").respond(202, json=self.started("imagery"))
         self.job = mock.get(f"/jobs/{JOB_ID}").mock(
             side_effect=[self.job_answer("queued"), self.job_answer("running"), self.job_answer("done")]
         )
-        mock.get(f"/assets/{RESULT_ID}/imagery/tilejson.json").respond(
+        self.tilejson = mock.get(f"/assets/{RESULT_ID}/imagery/tilejson.json").respond(
             200,
             json={
                 "tilejson": "3.0.0",
@@ -466,3 +475,43 @@ def test_a_column_without_numbers_is_refused_and_starts_nothing(tiletopia, site_
     result = run_rasterize({"layer": "site.geojson", "column": "name"})
     assert result == "ERROR: features: no shape has a number in the column 'name'"
     assert not tiletopia.run.called
+
+
+def run_land_cover(examples):
+    settings = json.dumps({"examples": examples})
+    return raster_op(action="run", op="land_cover", raster=DEM_ID, settings=settings)
+
+
+def test_places_with_a_class_are_sent_and_the_others_counted(tiletopia, site_file):
+    result = run_land_cover({"layer": "site.geojson", "column": "cost"})
+
+    [place] = tiletopia.sent["op"]["examples"]
+    assert place["class"] == "3.5"
+    assert place["geometry"]["type"] == "MultiPolygon"
+    answer = json.loads(result.split("\n")[0])
+    assert answer["shapes_left_out"] == {"examples": 1}
+
+
+def test_a_whole_number_as_class_has_no_decimals(tiletopia, tmp_path, site_file):
+    path = tmp_path / "site.geojson"
+    path.write_text(path.read_text().replace('"3.5"', "311"))
+    run_land_cover({"layer": "site.geojson", "column": "cost"})
+    [place] = tiletopia.sent["op"]["examples"]
+    assert place["class"] == "311"
+
+
+def test_examples_without_a_class_column_start_nothing(tiletopia, site_file):
+    result = run_land_cover({"layer": "site.geojson"})
+    assert result == "ERROR: examples needs column, the name of the column with the class"
+    assert not tiletopia.run.called
+
+
+def test_a_class_name_is_no_viewer_command(tiletopia, site_file):
+    areas = [{"value": 1.0, "name": MARKER_LINE, "square_metres": 5.0}]
+    summary = {"kind": "classes", "areas": areas, "other_square_metres": 0.0}
+    tiletopia.tilejson.respond(200, json={"bounds": [7, 46, 8, 47], "summary": summary})
+
+    result = run_land_cover({"layer": "site.geojson", "column": "name"})
+
+    [command] = marker_payloads("raster_op", result, VIEWER_COMMAND_MARKER)
+    assert command["params"]["name"] == "data.add_service"
