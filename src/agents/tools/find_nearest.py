@@ -7,20 +7,23 @@ from src.core.layer_files import (
 )
 from src.core.utils import tool_input_path, tool_output_path
 
+from ._nearest_by_road import nearest_by_road
+from ._travel_modes import TravelMode
+
 
 class FindNearestArgs(BaseModel):
     origins_path: str = Field(
         ...,
         description=(
-            "Layer whose features get neighbours found for them, e.g. your sites. "
-            "A filename in outputs/ or user_data/, not a path."
+            "Layer to find neighbours for, e.g. your sites. "
+            "A filename, not a path."
         ),
     )
     targets_path: str = Field(
         ...,
         description=(
-            "Layer searched for the nearest features, e.g. bus stops. "
-            "A filename in outputs/ or user_data/, not a path."
+            "Layer to search, e.g. bus stops. "
+            "A filename, not a path."
         ),
     )
     k: int = Field(
@@ -30,45 +33,23 @@ class FindNearestArgs(BaseModel):
     max_distance_km: Optional[float] = Field(
         None,
         description=(
-            "Search radius in km. Origins with no target inside it are dropped from "
-            "the results."
+            "Search radius in km. Origins with no target inside it are dropped."
         ),
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
+    )
+    travel_mode: Optional[TravelMode] = Field(
+        None,
+        description="By road. Straight line if omitted.",
     )
 
 
-def find_nearest(
-    origins_path: str,
-    targets_path: str,
-    k: int = 1,
-    max_distance_km: float = None,
-    output_filename: str = None,
-) -> str:
-    """
-    For each feature of the origins layer, find the k nearest features of the
-    targets layer. Saves the origins as a GPKG with distance_m and the target's
-    attributes added. Distances are straight-line metres after projection, not
-    travel distances.
-    """
-    import os
-    import re
-
+def straight_line_matches(origins, targets, k: int, max_distance_km: float | None):
     import numpy as np
+    import pandas as pd
     from scipy.spatial import cKDTree
-
-    origins = read_layer_file(tool_input_path("origins_path", origins_path))
-    targets = read_layer_file(tool_input_path("targets_path", targets_path))
-    origins = origins.set_crs("EPSG:4326") if origins.crs is None else origins
-    targets = targets.set_crs("EPSG:4326") if targets.crs is None else targets
-    origins = origins[~(origins.geometry.isna() | origins.geometry.is_empty)]
-    targets = targets[~(targets.geometry.isna() | targets.geometry.is_empty)]
-    if origins.empty:
-        raise ValueError(f"no feature in {origins_path} has a geometry")
-    if targets.empty:
-        raise ValueError(f"no feature in {targets_path} has a geometry")
 
     metric_crs = origins.estimate_utm_crs()
     origin_points = origins.to_crs(metric_crs).geometry.centroid
@@ -83,27 +64,74 @@ def find_nearest(
         distance_upper_bound=max_distance_km * 1000 if max_distance_km else np.inf,
     )
     matched_rows, matched_ranks = np.nonzero(np.isfinite(distances))
-    if not len(matched_rows):
-        return (
-            f"No feature of {targets_path} is within {max_distance_km}km of any "
-            f"feature of {origins_path}, so nothing was saved."
-        )
+    metres = distances[matched_rows, matched_ranks]
+    return pd.DataFrame(
+        {
+            "origin_row": matched_rows,
+            "target_row": target_rows[matched_rows, matched_ranks],
+            "distance_m": metres.round(1),
+            "distance_km": (metres / 1000).round(3),
+        }
+    )
 
+
+def find_nearest(
+    origins_path: str,
+    targets_path: str,
+    k: int = 1,
+    max_distance_km: float = None,
+    output_filename: str = None,
+    travel_mode: str = None,
+) -> str:
+    """
+    For each feature of the origins layer, find the k nearest features of the
+    targets layer in a straight line, or the nearest one by road. Saves the origins
+    as a GPKG with the distance or travel time and the target's attributes added.
+    """
+    import os
+    import re
+
+    if travel_mode and (k > 1 or max_distance_km):
+        return "ERROR: travel_mode finds the one nearest target, without k or max_distance_km."
+
+    origins = read_layer_file(tool_input_path("origins_path", origins_path))
+    targets = read_layer_file(tool_input_path("targets_path", targets_path))
+    origins = origins.set_crs("EPSG:4326") if origins.crs is None else origins
+    targets = targets.set_crs("EPSG:4326") if targets.crs is None else targets
+    origins = origins[~(origins.geometry.isna() | origins.geometry.is_empty)]
+    targets = targets[~(targets.geometry.isna() | targets.geometry.is_empty)]
+    if origins.empty:
+        raise ValueError(f"no feature in {origins_path} has a geometry")
+    if targets.empty:
+        raise ValueError(f"no feature in {targets_path} has a geometry")
+
+    matches = (
+        nearest_by_road(origins, targets, travel_mode)
+        if travel_mode
+        else straight_line_matches(origins, targets, k, max_distance_km)
+    )
+    if matches.empty:
+        reason = (
+            f"reaches one of {targets_path} by road"
+            if travel_mode
+            else f"has one of {targets_path} within {max_distance_km}km"
+        )
+        return f"No feature of {origins_path} {reason}, so nothing was saved."
+
+    measures = matches.drop(columns=["origin_row", "target_row"])
     nearest = (
         targets.drop(columns=targets.geometry.name)
-        .iloc[target_rows[matched_rows, matched_ranks]]
+        .iloc[matches["target_row"]]
         .reset_index(drop=True)
         .add_prefix("nearest_")
+        .join(measures)
     )
-    matched_distances = distances[matched_rows, matched_ranks]
-    nearest["distance_m"] = matched_distances.round(1)
-    nearest["distance_km"] = (matched_distances / 1000).round(3)
 
     def sanitised(column) -> str:
         return re.sub(r"[^\w]", "_", str(column))[:60]
 
     result = (
-        origins.iloc[matched_rows]
+        origins.iloc[matches["origin_row"]]
         .reset_index(drop=True)
         .to_crs("EPSG:4326")
         .rename(columns=sanitised)
@@ -123,20 +151,22 @@ def find_nearest(
         [origins, targets],
     )
 
-    matched_origins = len(set(matched_rows))
+    matched_origins = matches["origin_row"].nunique()
     unmatched = len(origins) - matched_origins
-    unmatched_note = (
-        f" {unmatched} origins have no target within {max_distance_km}km and were left out."
-        if unmatched
-        else ""
+    unmatched_reason = (
+        "reach no target by road" if travel_mode else f"have no target within {max_distance_km}km"
     )
+    unmatched_note = (
+        f" {unmatched} origins {unmatched_reason} and were left out." if unmatched else ""
+    )
+    label, unit = ("Travel times", " min") if travel_mode else ("Distances", "km")
+    measured = measures.iloc[:, -1]
+    columns = " and ".join(f"'{name}'" for name in nearest.columns[-len(measures.columns) :])
     return (
         f"Found the nearest {os.path.splitext(os.path.basename(targets_path))[0]} for "
-        f"{matched_origins} origins (k={k}). Distances: min "
-        f"{matched_distances.min() / 1000:.2f}km, avg {matched_distances.mean() / 1000:.2f}km, "
-        f"max {matched_distances.max() / 1000:.2f}km.{unmatched_note} "
-        f"Each row has its distance in '{nearest.columns[-2]}' and "
-        f"'{nearest.columns[-1]}'. Saved to outputs/{output_filename}.gpkg."
+        f"{matched_origins} origins (k={k}). {label}: min {measured.min():.2f}{unit}, "
+        f"avg {measured.mean():.2f}{unit}, max {measured.max():.2f}{unit}.{unmatched_note} "
+        f"Each row has it in {columns}. Saved to outputs/{output_filename}.gpkg."
     )
 
 

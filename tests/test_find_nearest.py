@@ -1,4 +1,6 @@
 import pathlib
+import sys
+from types import SimpleNamespace
 
 import geopandas as gpd
 import pytest
@@ -7,6 +9,7 @@ from shapely.geometry import Point, box
 
 from src.agents.tools.find_nearest import find_nearest
 from src.core import utils
+from tests.geokode_fakes import json_response
 
 LAT, LON = 43.65, -79.38  # Toronto
 SCHOOL = (LON, LAT)
@@ -97,3 +100,49 @@ def test_a_second_search_keeps_the_first_ones_columns(outputs):
     assert rows.loc["school", "nearest_name_2"] == "school"
     assert rows.loc["school", "distance_m"] > 0
     assert rows.loc["school", "distance_m_2"] == 0
+
+
+def fake_itinera(monkeypatch, assignments, status=200):
+    asked = []
+
+    def post(url, json, timeout):
+        asked.append((url, json))
+        body = {"assignments": assignments} if status == 200 else {"error": "too far from a road"}
+        return json_response(body, status)
+
+    monkeypatch.setenv("ITINERA_URL", "http://itinera:3000")
+    monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(post=post))
+    return asked
+
+
+def test_the_nearest_by_road_is_not_the_nearest_in_a_straight_line(outputs, monkeypatch):
+    asked = fake_itinera(
+        monkeypatch, [{"demand_index": 0, "facility_index": 1, "duration_s": 150.0}]
+    )
+
+    reply = find_nearest(
+        "schools.gpkg", "stops.gpkg", travel_mode="walking", output_filename="near"
+    )
+
+    [(url, body)] = asked
+    assert url == "http://itinera:3000/network/closest-facility"
+    assert body["profile"] == "pedestrian"
+    assert body["demand_points"][0]["lat"] == pytest.approx(LAT, abs=1e-6)
+    rows = gpd.read_file(outputs / "near.gpkg")
+    assert rows["nearest_name"].tolist() == ["farther"]
+    assert rows["travel_minutes"].tolist() == [2.5]
+    assert "distance_m" not in rows
+    assert "1 origins reach no target by road" in reply
+
+
+def test_a_refusal_by_itinera_is_reported(outputs, monkeypatch):
+    fake_itinera(monkeypatch, [], status=400)
+
+    with pytest.raises(ValueError, match="too far from a road"):
+        find_nearest("schools.gpkg", "stops.gpkg", travel_mode="driving")
+
+
+def test_by_road_there_is_only_one_nearest(outputs):
+    reply = find_nearest("schools.gpkg", "stops.gpkg", k=3, travel_mode="driving")
+
+    assert reply.startswith("ERROR")
