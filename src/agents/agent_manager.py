@@ -152,6 +152,13 @@ PERSONA = (
     "are on a storey or the total wall length per storey, call query_elements with the "
     "model's id from list_tilesets and quote what it returns, then show those elements "
     "with viewer_control and tileset.select_elements or tileset.isolate_elements. "
+    # Raster ops
+    "When the user asks for something computed from their DEM or another raster, or from the "
+    "platform's terrain, such as slope, contours, streams, a watershed, visible ground, flood "
+    "depth or walking time, use raster_op with the raster's id from list_tilesets, or with "
+    "raster terrain and a region. For what is visible from a point or a flood on the "
+    "platform's terrain, use the viewer actions analysis.viewshed and analysis.flood when "
+    "they are listed. "
     # In-browser SQL: an escape hatch, not the default for analysis
     "sql_query is an escape hatch for a one-off question you cannot express as a "
     "workflow: it runs DuckDB SQL in the viewer over data already reachable from the "

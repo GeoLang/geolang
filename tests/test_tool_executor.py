@@ -47,6 +47,7 @@ from src.core.tool_executor import (
     GEODUKT_RUN_SCOPE,
     PTOLEMY_READ_SCOPE,
     TILETOPIA_READ_SCOPE,
+    TILETOPIA_WRITE_SCOPE,
     execute_tool,
 )
 from src.core.bound_document import bound_document_scope, current_bound_document
@@ -347,6 +348,25 @@ def test_the_forwarded_call_names_the_verified_directory(monkeypatch, remote):
     assert body["outputs_directory"] == caller_directory_name("alice")
     # the args are the caller's to write, so the name travels beside them
     assert "outputs_directory" not in body["args"]
+
+
+def test_raster_op_runs_here_with_the_read_and_the_write_scope(monkeypatch, remote):
+    monkeypatch.setenv(SECRET_ENV, PLATFORM_SECRET)
+
+    answer = execute_tool(
+        "raster_op",
+        tool_that_reports_its_caller,
+        {},
+        platform_token("alice", role="editor"),
+        CALLER_CONNECTED,
+    )
+
+    assert remote == []
+    bearer = answer.removeprefix("ran as ")
+    claims = jwt.decode(bearer, PLATFORM_SECRET, algorithms=["HS256"])
+    assert claims["sub"] == "alice"
+    assert "role" not in claims
+    assert claims[TOOL_SCOPE_CLAIM] == [TILETOPIA_READ_SCOPE, TILETOPIA_WRITE_SCOPE]
 
 
 def test_asset_readings_runs_here_with_its_scoped_token(monkeypatch, remote):

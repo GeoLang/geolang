@@ -293,6 +293,7 @@ SWEEP_ARGUMENTS: dict[str, ToolSample] = {
         args={"asset_id": SWEEP_MISSING_ASSET_ID, "action": "properties"},
         expected_failure=f"no asset {SWEEP_MISSING_ASSET_ID}",
     ),
+    "raster_op": ToolSample(args={"action": "list"}),
     "ptolemy_query": ToolSample(args={"action": "list_datasets"}),
     "asset_readings": ToolSample(
         args={"document_id": SWEEP_DOCUMENT_ID},

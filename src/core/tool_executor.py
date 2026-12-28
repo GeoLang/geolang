@@ -48,6 +48,7 @@ TOOL_CALL_THREADS = 200
 
 PTOLEMY_READ_SCOPE = "ptolemy:read"
 TILETOPIA_READ_SCOPE = "tiletopia:read"
+TILETOPIA_WRITE_SCOPE = "tiletopia:write"
 GEODUKT_RUN_SCOPE = "geodukt:run"
 AGORA_READ_SCOPE = "agora:read"
 AGORA_WRITE_SCOPE = "agora:write"
@@ -61,6 +62,7 @@ WRITE_PLATFORM_ROLES = frozenset({ADMIN_ROLE, EDITOR_ROLE})
 SCOPE_SOURCE_ROLES = {
     PTOLEMY_READ_SCOPE: ALL_PLATFORM_ROLES,
     TILETOPIA_READ_SCOPE: ALL_PLATFORM_ROLES,
+    TILETOPIA_WRITE_SCOPE: WRITE_PLATFORM_ROLES,
     GEODUKT_RUN_SCOPE: WRITE_PLATFORM_ROLES,
     AGORA_READ_SCOPE: ALL_PLATFORM_ROLES,
     AGORA_WRITE_SCOPE: ALL_PLATFORM_ROLES,
@@ -70,14 +72,21 @@ TOOL_SCOPES = {
     "ptolemy_query": (PTOLEMY_READ_SCOPE,),
     "list_tilesets": (TILETOPIA_READ_SCOPE,),
     "query_elements": (TILETOPIA_READ_SCOPE,),
+    "raster_op": (TILETOPIA_READ_SCOPE, TILETOPIA_WRITE_SCOPE),
     "run_workflow": (GEODUKT_RUN_SCOPE,),
     "spatial_autocorrelation": (GEODUKT_RUN_SCOPE,),
     "regression": (GEODUKT_RUN_SCOPE,),
     "asset_readings": (AGORA_READ_SCOPE,),
 }
 
-# agora's security group on AWS admits the API process and not the executor
-API_PROCESS_TOOLS = frozenset({"asset_readings"})
+API_PROCESS_TOOLS = frozenset(
+    {
+        # agora's security group on AWS admits the API process and not the executor
+        "asset_readings",
+        # raster_op waits up to three minutes for tiletopia, and the executor has two worker slots
+        "raster_op",
+    }
+)
 
 
 def executor_url() -> str | None:
@@ -110,8 +119,12 @@ def downstream_token(
     role = source_token_role(source_token)
     if not source_role_allows_scopes(role, requested_scopes):
         shown_role = role or "unknown"
+        allowed_roles = frozenset.intersection(
+            *(SCOPE_SOURCE_ROLES[scope] for scope in requested_scopes)
+        )
         raise PermissionError(
-            f"the {shown_role} role may not delegate {', '.join(requested_scopes)}"
+            f"this needs the {' or '.join(sorted(allowed_roles))} role, and the user has "
+            f"the {shown_role} role. Tell the user that an admin can change it"
         )
     token = exchange_tool_token(source_token, requested_scopes)
     if token is None:

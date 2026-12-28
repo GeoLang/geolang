@@ -171,17 +171,18 @@ Mints the token an MCP client authenticates with. Needs a live platform token of
 
 Request `{"lifetime_seconds": <int>}`, optional, defaulting to and capped at `MAXIMUM_MCP_TOKEN_LIFETIME_SECONDS` (30 days). Outside `0 < n <= cap` the route answers `422`. Response `{"token": "<jwt>", "expires_at": <unix seconds>}`, where `expires_at` is read back out of the minted token. With no secret set the route answers `503`, since there is nothing to sign with.
 
-The MCP token carries the private claim `geolang_use: "mcp"`, which only opens this endpoint, and the source platform role in `source_role`. Neither reaches a tool or downstream service. Before each execution geolang mints a role-free JWT carrying the same `sub`, `token_use: "tool"`, and a JSON string array named `scope`. Its `exp` is the earlier of the MCP token's expiry or five minutes from the exchange. Five tools have scopes mapped:
+The MCP token carries the private claim `geolang_use: "mcp"`, which only opens this endpoint, and the source platform role in `source_role`. Neither reaches a tool or downstream service. Before each execution geolang mints a role-free JWT carrying the same `sub`, `token_use: "tool"`, and a JSON string array named `scope`. Its `exp` is the earlier of the MCP token's expiry or five minutes from the exchange. These tools have scopes mapped:
 
 | Tool | Scope |
 |---|---|
 | `ptolemy_query` | `ptolemy:read` |
 | `list_tilesets` | `tiletopia:read` |
 | `query_elements` | `tiletopia:read` |
+| `raster_op` | `tiletopia:read`, `tiletopia:write` |
 | `asset_readings` | `agora:read` |
 | `run_workflow` | `geodukt:run` |
 
-Every other tool gets an empty array. The downstream services enforce the exact scope strings, with no role fallback. The source role also caps the exchange: a viewer role can receive the read scopes but not `geodukt:run`. `/chat/agui` and `POST /tools/{name}` use the same exchange.
+Every other tool gets an empty array. The downstream services enforce the exact scope strings, with no role fallback. The source role also caps the exchange: a viewer role can receive the read scopes but not `geodukt:run` or `tiletopia:write`, and is told which role the tool needs. `/chat/agui` and `POST /tools/{name}` use the same exchange.
 
 A bound result is written with a separate `agora:write` token minted after the tool returns. The tool and the executor never receive that token. The live document bridge's `agent:<sub>` WebSocket token is also role-free and limited to `agora:write`.
 
@@ -225,7 +226,7 @@ The same header names the map `asset_readings` answers about, so a question abou
 
 ## Tool catalogue
 
-45 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
+46 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
 their modules from disk for every manifest or execution request. `GET /tools` gives the
 available catalogue for this installation. A module whose dependencies are
 missing is omitted and logged. For example, `pyqgis_api` requires the QGIS
@@ -241,7 +242,9 @@ The tool categories are:
 
 `plan_transit_trip` with `wheelchair` keeps only step-free trips, and counts what was left out because its accessibility is unknown. Rides with live times are marked. Up to three alerts for whole agencies are listed above the trips, and up to three for single rides below them. An alert is in English when the agency has an English text, else in the first language it lists, and is cut after 300 characters.
 
-**Terrain and raster**: `terrain_profile`, `query_zonal_population`, `assess_environmental_risk`, `generate_heatmap`.
+**Terrain and raster**: `terrain_profile`, `query_zonal_population`, `assess_environmental_risk`, `generate_heatmap`, `raster_op` (slope, contours, streams, visible ground and the other ops of TileTopia, on a user's raster or the platform's terrain).
+
+`raster_op` has no copy of the op list: `list` and `describe` read TileTopia's `GET /api/v1/raster-ops`. `run` starts the job, polls it every 2 seconds for at most 180, and answers with the result's asset id, summary and grid, and with a `__VIEWER_CMD__` that adds the result to the map. The result is a private asset of the caller and stays until it is deleted. When the job is unfinished after 180 seconds it goes on, and the answer has the asset id and the viewer action that shows it later. The answer has no asset name, and an error text from TileTopia loses its double underscores, because a file name can contain a marker line. All three actions need the editor or admin role.
 
 **Platform services**: `ptolemy_query` (search of the published datasets, geodatabase datasets, branches and features), `list_tilesets` (TileTopia assets and catalogue), `query_elements` (the elements of an IFC model, from TileTopia), `sql_query` (in-browser DuckDB Spatial through a viewer command), `asset_readings` (what the sensors on the live map report, now or at a given time, from agora).
 
@@ -293,5 +296,5 @@ Adding a tool takes one module in `src/agents/tools/` exporting `TOOL_FUNCTION` 
 | `PTOLEMY_API_TOKEN` | unset | Service-account bearer for `ptolemy_query` when the caller sent none. Read only with `GEOLANG_ALLOW_UNAUTHENTICATED` set. |
 | `GEOKODE_URL` | unset | geokode endpoint, the only geocoder. Unset, `geocode_place` answers from Natural Earth and every other tool that takes a place name refuses it. |
 | `ITINERA_URL` | unset | itinera endpoint. When set, `compute_route`, `calculate_isochrones` and `trade_area` try it first. `plan_transit_trip` and the `transit` mode of `calculate_isochrones` need it. |
-| `TILETOPIA_URL` | `http://tiletopia:3000` | TileTopia endpoint (`list_tilesets`, `query_elements`). |
+| `TILETOPIA_URL` | `http://tiletopia:3000` | TileTopia endpoint (`list_tilesets`, `query_elements`, `raster_op`). |
 | `GEODUKT_URL` | `http://geodukt:8080` | geodukt-server endpoint (`plan_workflow`, `run_workflow`, `list_workflow_operations`). |
