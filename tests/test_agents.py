@@ -19,8 +19,9 @@ from src.api import server
 client = TestClient(server.app)
 
 # the manifest goes out with every model turn, so prose in a docstring or a
-# Field description is paid for on each one. Roughly 10% over what it takes today
-MANIFEST_BYTE_CAP = 40_500
+# Field description is paid for on each one. Roughly 10% over the size with
+# raster_op, query_network, raster_values and satellite_images
+MANIFEST_BYTE_CAP = 49_000
 
 
 def test_manifest_covers_every_tool_module():
