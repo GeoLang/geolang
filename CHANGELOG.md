@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-28: `satellite_images` maps vegetation, water, burned land, moisture, built-up land, ground
+  temperature or radar from the clear satellite images of a period, the difference of two periods, a trend
+  over years, an unusual year, one day without clouds, or the growing season.
+- 2026-12-28: `raster_op` takes a second raster, an outline from a layer, a column of a layer, and example
+  places with a class, for the ops that need them.
 - 2026-12-28: `query_network` answers traces, shortest paths, reach, separate parts and km positions on
   the networks and roads saved from the viewer. `find_nearest` with `travel_mode` finds the nearest by road.
 - 2026-12-28: the chat sends requests for surfaces from points to the viewer action `analysis.surface`.
