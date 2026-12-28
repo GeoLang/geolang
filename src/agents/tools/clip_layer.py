@@ -14,7 +14,7 @@ class ClipLayerArgs(BaseModel):
     )
     output_filename: str = Field(
         ...,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 

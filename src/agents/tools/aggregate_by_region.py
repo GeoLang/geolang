@@ -13,14 +13,14 @@ class AggregateByRegionArgs(BaseModel):
         ...,
         description=(
             "Polygon layer defining the regions, e.g. districts or isochrone zones. "
-            "A filename in outputs/ or user_data/, not a path."
+            "A filename, not a path."
         ),
     )
     features_path: str = Field(
         ...,
         description=(
             "Layer whose values are aggregated, e.g. population points or crime "
-            "incidents. A filename in outputs/ or user_data/, not a path."
+            "incidents. A filename, not a path."
         ),
     )
     agg_columns: Optional[str] = Field(
@@ -40,7 +40,7 @@ class AggregateByRegionArgs(BaseModel):
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 

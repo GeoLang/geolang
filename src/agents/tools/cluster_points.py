@@ -8,7 +8,7 @@ class ClusterPointsArgs(BaseModel):
     input_path: str = Field(
         ...,
         description=(
-            "Point layer filename in outputs/ or user_data/, not a path."
+            "Point layer filename, not a path."
         ),
     )
     method: str = Field(
@@ -38,7 +38,7 @@ class ClusterPointsArgs(BaseModel):
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 

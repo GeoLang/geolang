@@ -14,14 +14,14 @@ class SpatialJoinArgs(BaseModel):
         ...,
         description=(
             "Layer whose features are tagged or filtered, usually points but any "
-            "geometry works. A filename in outputs/, not a path."
+            "geometry works. A filename, not a path."
         ),
     )
     polygons_path: str = Field(
         ...,
         description=(
             "Polygon layer joined against, e.g. an isochrone or admin boundary. "
-            "A filename in outputs/, not a path."
+            "A filename, not a path."
         ),
     )
     how: str = Field(
@@ -33,7 +33,7 @@ class SpatialJoinArgs(BaseModel):
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 

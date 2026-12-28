@@ -11,7 +11,7 @@ class QueryZonalPopulationArgs(BaseModel):
         ...,
         description=(
             "Polygon GPKG to sum population within, typically an isochrone. "
-            "A filename in outputs/, not a path."
+            "A filename, not a path."
         ),
     )
     place_name: str = Field(
@@ -27,7 +27,7 @@ class QueryZonalPopulationArgs(BaseModel):
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 

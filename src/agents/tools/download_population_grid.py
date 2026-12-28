@@ -25,12 +25,12 @@ class DownloadPopulationGridArgs(BaseModel):
         None,
         description=(
             "Polygon GPKG, e.g. an isochrone, to count population inside instead of "
-            "the radius. A filename in outputs/, not a path."
+            "the radius. A filename, not a path."
         ),
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 

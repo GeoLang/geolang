@@ -16,25 +16,23 @@ class ScoreSitesArgs(BaseModel):
     sites: Optional[str] = Field(
         None,
         description=(
-            "Site names to evaluate, each geocoded, separated by semicolons and not "
-            "commas: 'Shoreditch London; Brixton London'. A 'lat, lon' pair is taken "
-            "as coordinates. Give this or sites_path, not both."
+            "Site names, each geocoded, separated by semicolons: 'Shoreditch London; "
+            "Brixton London'. A 'lat, lon' pair is taken as coordinates. Give this or "
+            "sites_path, not both."
         ),
     )
     sites_path: Optional[str] = Field(
         None,
         description=(
-            "The sites as a layer instead, a filename in outputs/ or user_data/ and "
-            "not a path. Points or polygons, one site per feature. Use this when the "
-            "user uploaded or exported their candidate sites, and call "
-            "list_user_datasets to learn the filename."
+            "The user's uploaded or exported sites as a layer instead: a filename from "
+            "list_user_datasets, not a path. Points or polygons, one site per feature."
         ),
     )
     name_column: Optional[str] = Field(
         None,
         description=(
-            "Column of sites_path holding each site's name. Tries name, site, site name, "
-            "label and address when omitted."
+            "Column with each site's name. Tries name, site, site name, label and "
+            "address when omitted."
         ),
     )
     criteria: str = Field(
@@ -71,13 +69,13 @@ class ScoreSitesArgs(BaseModel):
     competitors_path: Optional[str] = Field(
         None,
         description=(
-            "The user's own competitor layer to count instead, a filename in outputs/ "
-            "or user_data/ and not a path. Give this or competition_type, not both."
+            "The user's own competitor layer to count instead, a filename, not a path. "
+            "Give this or competition_type, not both."
         ),
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 

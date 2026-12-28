@@ -21,25 +21,23 @@ class TradeAreaArgs(BaseModel):
     sites: Optional[str] = Field(
         None,
         description=(
-            "Site names to evaluate, each geocoded, separated by semicolons and not "
-            "commas: 'Shoreditch London; Brixton London'. A 'lat, lon' pair is taken "
-            "as coordinates. Give this or sites_path, not both."
+            "Site names, each geocoded, separated by semicolons: 'Shoreditch London; "
+            "Brixton London'. A 'lat, lon' pair is taken as coordinates. Give this or "
+            "sites_path, not both."
         ),
     )
     sites_path: Optional[str] = Field(
         None,
         description=(
-            "The sites as a layer instead, a filename in outputs/ or user_data/ and "
-            "not a path. Points or polygons, one trade area per feature. Use this "
-            "when the user uploaded or exported their candidate sites, and call "
-            "list_user_datasets to learn the filename."
+            "The user's uploaded or exported sites as a layer instead: a filename from "
+            "list_user_datasets, not a path. Points or polygons, one trade area per feature."
         ),
     )
     name_column: Optional[str] = Field(
         None,
         description=(
-            "Column of sites_path holding each site's name. Tries name, site, site name, "
-            "label and address when omitted."
+            "Column with each site's name. Tries name, site, site name, label and "
+            "address when omitted."
         ),
     )
     travel_mode: TravelMode = "driving"
@@ -51,8 +49,8 @@ class TradeAreaArgs(BaseModel):
         None,
         description=(
             "What counts as a competitor: an OSM category in download_osm_data "
-            "syntax such as 'supermarkets' or 'shop=bakery', or a filename in "
-            "outputs/ or user_data/ holding the user's own competitor features."
+            "syntax such as 'supermarkets' or 'shop=bakery', or the filename of the "
+            "user's own competitor layer."
         ),
     )
     anchors: str = Field(
@@ -65,22 +63,22 @@ class TradeAreaArgs(BaseModel):
     demographics_path: Optional[str] = Field(
         None,
         description=(
-            "The user's polygon layer with other figures, e.g. income, a filename in "
-            "outputs/ or user_data/ and not a path. Not needed for population."
+            "The user's polygon layer with other figures, e.g. income, a filename, not a "
+            "path. Not needed for population."
         ),
     )
     demographics_columns: Optional[str] = Field(
         None,
         description=(
             "Which columns of demographics_path to summarise, as "
-            "'households:sum,median_income:mean'. sum is area-weighted by the share "
-            "of each area inside the trade area, mean is weighted by the "
-            "intersecting area. Required with demographics_path."
+            "'households:sum,median_income:mean'. sum takes the share of each area "
+            "inside the trade area, mean is weighted by it. Required with "
+            "demographics_path."
         ),
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 

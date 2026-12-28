@@ -27,25 +27,24 @@ class ServiceGapArgs(BaseModel):
     service_path: str = Field(
         ...,
         description=(
-            "Service facility layer (points or polygons), a filename in outputs/ or "
-            "user_data/, not a path. Also accepts an OSM keyword like 'hospitals' or "
-            "'schools' to download it instead."
+            "Service facility layer (points or polygons), a filename, not a path. Also "
+            "accepts an OSM keyword like 'hospitals' or 'schools' to download it instead."
         ),
     )
     service_radius_km: float = Field(
         1.0,
-        description="Catchment radius in km: a cell is served within this distance of a facility.",
+        description="Catchment radius in km.",
     )
     boundary_path: Optional[str] = Field(
         None,
         description=(
-            "Boundary polygon (GPKG) to clip to, a filename in outputs/, not a path. "
+            "Boundary polygon (GPKG) to clip to, a filename, not a path. "
             "Defaults to a 10 km circle around place_name."
         ),
     )
     grid_resolution_m: int = Field(
         500,
-        description="Grid cell size in metres, 250 to 1000. Smaller is finer and slower.",
+        description="Grid cell size in metres, 250 to 1000.",
     )
     population_weight: bool = Field(
         False,
@@ -56,7 +55,7 @@ class ServiceGapArgs(BaseModel):
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 

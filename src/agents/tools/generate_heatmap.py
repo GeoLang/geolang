@@ -9,8 +9,7 @@ class GenerateHeatmapArgs(BaseModel):
     input_path: str = Field(
         ...,
         description=(
-            "Point GPKG to build the density from. A filename in outputs/ or "
-            "user_data/, not a path."
+            "Point GPKG to build the density from. A filename, not a path."
         ),
     )
     place_name: str = Field(

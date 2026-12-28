@@ -26,7 +26,7 @@ SHADED_COLUMNS = {
 class SpatialAutocorrelationArgs(BaseModel):
     input_path: str = Field(
         ...,
-        description="Layer filename in outputs/ or user_data/, not a path.",
+        description="Layer filename, not a path.",
     )
     value: str = Field(..., description="Number column to test.")
     method: Literal["morans_i", "local_morans_i", "getis_ord_gi_star"] = Field(
@@ -40,7 +40,7 @@ class SpatialAutocorrelationArgs(BaseModel):
         8, ge=1, description="Nearest features compared."
     )
     output_filename: str | None = Field(
-        None, description="Output name, no extension."
+        None, description="No extension."
     )
 
 

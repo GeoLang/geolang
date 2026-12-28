@@ -120,12 +120,12 @@ class AssessEnvironmentalRiskArgs(BaseModel):
         None,
         description=(
             "Polygon GPKG, e.g. an isochrone, to assess instead of a circular "
-            "buffer. A filename in outputs/, not a path."
+            "buffer. A filename, not a path."
         ),
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 

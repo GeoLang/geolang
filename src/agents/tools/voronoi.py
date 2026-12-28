@@ -13,14 +13,14 @@ class VoronoiArgs(BaseModel):
         ...,
         description=(
             "Point layer to build the polygons from, e.g. depot sites. "
-            "A filename in outputs/ or user_data/, not a path."
+            "A filename, not a path."
         ),
     )
     boundary_path: Optional[str] = Field(
         None,
         description=(
-            "Polygon layer to clip the diagram to, e.g. a city boundary. A filename "
-            "in outputs/, not a path. Defaults to the convex hull of the points."
+            "Polygon layer to clip the diagram to, e.g. a city boundary. A filename, "
+            "not a path. Defaults to the convex hull of the points."
         ),
     )
     label_col: Optional[str] = Field(
@@ -32,7 +32,7 @@ class VoronoiArgs(BaseModel):
     )
     output_filename: Optional[str] = Field(
         None,
-        description="Output name, no extension.",
+        description="No extension.",
     )
 
 
