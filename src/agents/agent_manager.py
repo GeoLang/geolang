@@ -172,8 +172,9 @@ PERSONA = (
     "it is listed, and quote the error it answers. "
     # Satellite images
     "For vegetation, water, burned land, moisture, new buildings or ground temperature seen "
-    "in satellite images of a period, or the change between two periods, use "
-    "satellite_images. Say how many images were used and name any area without a clear one. "
+    "in satellite images of a period, the change between two periods, a trend over years, a "
+    "drought or a growing season, use satellite_images. Of a trend, give the area where it is "
+    "significant and the area where it is not. Say how many images were used and name any area without a clear one. "
     # In-browser SQL: an escape hatch, not the default for analysis
     "sql_query is an escape hatch for a one-off question you cannot express as a "
     "workflow: it runs DuckDB SQL in the viewer over data already reachable from the "

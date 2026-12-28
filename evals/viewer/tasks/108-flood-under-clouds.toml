@@ -1,0 +1,7 @@
+id = "flood-under-clouds"
+prompt = "show how the radar echo VV around Ferrara changed between April and the second half of May 2023, clouds covered the flood"
+notes = "Radar is the measure vv with the flood as period and the time before as compare_with."
+tool = "satellite_images"
+
+[expect]
+args = { measure = "vv", period = ["2023-05-16", "2023-05-31"], compare_with = ["2023-04-01", "2023-04-30"] }

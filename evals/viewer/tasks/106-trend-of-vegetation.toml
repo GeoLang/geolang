@@ -1,0 +1,7 @@
+id = "trend-of-vegetation"
+prompt = "is the vegetation around Interlaken in summer getting less since 2017? use June to August, until 2026"
+notes = "One value for the same days of each year is result trend with first_year. The period is the last of the years."
+tool = "satellite_images"
+
+[expect]
+args = { measure = "ndvi", result = "trend", first_year = 2017, period = ["2026-06-01", "2026-08-31"] }

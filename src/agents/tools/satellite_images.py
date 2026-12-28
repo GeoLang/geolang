@@ -15,7 +15,8 @@ class SatelliteImagesArgs(BaseModel):
         ...,
         description=(
             "ndvi vegetation, evi dense vegetation, ndwi open water, nbr burned land, ndmi "
-            "moisture, ndbi built-up, ground_temperature, or a band: blue green red nir swir1 swir2"
+            "moisture, ndbi built-up, ground_temperature, vv radar for floods, vh radar for "
+            "forest, or a band: blue green red nir swir1 swir2"
         ),
     )
     period: list[str] = Field(
@@ -26,6 +27,20 @@ class SatelliteImagesArgs(BaseModel):
         min_length=2,
         max_length=2,
         description="An earlier period, subtracted from period. For a yearly change, the same months",
+    )
+    result: Literal["period", "trend", "unusual", "filled", "season"] = Field(
+        "period",
+        description=(
+            "trend: significant change per year. unusual: period against the same days of "
+            "earlier years. filled: one cloud free day. season: start, peak and end of growth, "
+            "with a whole year as period"
+        ),
+    )
+    first_year: Optional[int] = Field(
+        None, description="For trend and unusual. The same days of each year since then are used"
+    )
+    day: Optional[str] = Field(
+        None, description="For filled, inside period, whose other images fill the clouds"
     )
     statistic: Literal["median", "mean", "lowest", "highest", "latest", "count"] = "median"
     place: Optional[str] = Field(None, description="Place name. Give place or region")
@@ -38,7 +53,7 @@ class SatelliteImagesArgs(BaseModel):
         description="With compare_with, answers the areas that changed by this. nbr has 0.27",
     )
     collection: Optional[str] = Field(
-        None, description="sentinel-2, 10 m since 2017, or landsat, 30 m since 1982"
+        None, description="sentinel-2, 10 m since 2017, landsat, 30 m since 1982, or sentinel-1 radar"
     )
     cell_size: Optional[float] = Field(None, description="Metres")
     most_cloud_percent: Optional[float] = Field(None, description="60 when left out")
@@ -82,6 +97,9 @@ def satellite_images(
     measure: str,
     period: list[str],
     compare_with: list[str] = None,
+    result: str = "period",
+    first_year: int = None,
+    day: str = None,
     statistic: str = "median",
     place: str = None,
     size_km: float = 10,
@@ -93,13 +111,15 @@ def satellite_images(
 ) -> str:
     """
     Map vegetation, water, burned land, moisture, built-up land or ground temperature from
-    the clear satellite images of a period, or its change since an earlier one: how much
-    burned, where a wetland dried out, where was built. Shows the result and answers with
+    the clear satellite images of a period, its change since an earlier one, or its trend over
+    years: how much burned, where a wetland dries out, where was built, how bad a drought is. Shows the result and answers with
     its numbers and the images used. raster_op can read the result.
     """
     if (place is None) == (region is None):
         return "ERROR: give either place or region."
     options = {
+        "first_year": first_year,
+        "day": day,
         "compare_with": compare_with,
         "least_change": least_change,
         "cell_size": cell_size,
@@ -109,6 +129,7 @@ def satellite_images(
         body = {
             "collection": collection or _first_collection_with(measure),
             "measure": measure,
+            "result": result,
             "statistic": statistic,
             "period": period,
             "region": region or _square_around(place, size_km),

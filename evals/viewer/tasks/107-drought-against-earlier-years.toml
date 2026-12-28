@@ -1,0 +1,7 @@
+id = "drought-against-earlier-years"
+prompt = "how unusual was the vegetation around Foggia in May 2026 compared with the years since 2017?"
+notes = "A year against the years before it is result unusual, not compare_with, which takes one earlier period."
+tool = "satellite_images"
+
+[expect]
+args = { measure = "ndvi", result = "unusual", first_year = 2017, period = ["2026-05-01", "2026-05-31"] }

@@ -96,6 +96,7 @@ def test_a_comparison_answers_with_its_areas_and_shows_itself(tiletopia):
     assert tiletopia.sent == {
         "collection": "sentinel-2",
         "measure": "nbr",
+        "result": "period",
         "statistic": "median",
         "period": ["2026-09-01", "2026-09-30"],
         "compare_with": ["2026-06-01", "2026-06-30"],
@@ -119,6 +120,20 @@ def test_a_measure_goes_to_the_first_collection_that_has_it(tiletopia):
     assert unknown == (
         "ERROR: there is no measure depth. The measures are ndvi, nbr, ground_temperature."
     )
+
+
+@pytest.mark.parametrize(
+    ("result", "setting"),
+    [("trend", {"first_year": 2017}), ("filled", {"day": "2026-07-10"}), ("season", {})],
+)
+def test_a_result_is_sent_with_its_own_setting_only(tiletopia, result, setting):
+    period = ["2026-06-01", "2026-08-31"]
+
+    satellite_images(measure="ndvi", period=period, result=result, region=REGION, **setting)
+
+    assert tiletopia.sent["result"] == result
+    settings = {name: tiletopia.sent[name] for name in ("first_year", "day") if name in tiletopia.sent}
+    assert settings == setting
 
 
 def test_a_place_becomes_a_square_of_the_size_asked_for(monkeypatch, tiletopia):
