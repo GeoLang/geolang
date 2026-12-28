@@ -1,0 +1,7 @@
+id = "burned-between-two-months"
+prompt = "how much burned around Evros between June and September 2023?"
+notes = "The change of the burn index is satellite_images with the later month as period and the earlier one as compare_with, so a fall is a burn."
+tool = "satellite_images"
+
+[expect]
+args = { measure = "nbr", period = ["2023-09-01", "2023-09-30"], compare_with = ["2023-06-01", "2023-06-30"] }

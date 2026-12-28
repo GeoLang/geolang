@@ -19,7 +19,7 @@ RUN_MARKER = "__RUN__:"
 
 TOOLS_BY_MARKER = {
     UI_SPEC_MARKER: {"emit_ui_spec"},
-    VIEWER_COMMAND_MARKER: {"viewer_control", "sql_query", "raster_op"},
+    VIEWER_COMMAND_MARKER: {"viewer_control", "sql_query", "raster_op", "satellite_images"},
     PLAN_MARKER: {"plan_workflow"},
     RUN_MARKER: {"run_workflow"},
 }

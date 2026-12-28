@@ -41,6 +41,7 @@ TOOL_PROGRESS = {
     "spatial_autocorrelation": lambda a: f"Testing {a.get('value', 'values')} for clusters…",
     "regression": lambda a: f"Fitting {a.get('dependent', 'values')} ({a.get('model', 'ols').upper()})…",
     "voronoi": lambda a: f"Generating Voronoi polygons from {a.get('input_path','points').split('/')[-1].replace('.gpkg','')}…",
+    "satellite_images": lambda a: f"Searching satellite images for {a.get('measure', 'a measure')}…",
     "raster_op": lambda a: f"Running raster op {a.get('op') or 'list'}…",
     "terrain_profile": lambda a: f"Fetching elevation profile from {a.get('start_place','')} to {a.get('end_place','')}…",
 }

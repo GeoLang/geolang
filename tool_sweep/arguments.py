@@ -303,6 +303,14 @@ SWEEP_ARGUMENTS: dict[str, ToolSample] = {
         expected_failure=f"no asset {SWEEP_MISSING_ASSET_ID}",
     ),
     "raster_op": ToolSample(args={"action": "list"}),
+    "satellite_images": ToolSample(
+        args={
+            "measure": "ndvi",
+            "period": ["1900-01-01", "1900-01-31"],
+            "region": [8.0, 46.5, 8.01, 46.51],
+        },
+        expected_failure="there is no image of this place",
+    ),
     "ptolemy_query": ToolSample(args={"action": "list_datasets"}),
     "query_network": ToolSample(
         args={"action": "parts", "dataset_id": SWEEP_MISSING_DATASET_ID},

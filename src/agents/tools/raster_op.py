@@ -75,7 +75,7 @@ REQUEST_TIMEOUT_SECONDS = 15
 RUN_REQUEST_TIMEOUT_SECONDS = 45
 
 
-def _tiletopia_answer(
+def tiletopia_answer(
     method: str,
     route: str,
     body: dict | None = None,
@@ -108,7 +108,7 @@ def _tiletopia_answer(
 
 
 def _published_ops() -> list[dict]:
-    return _tiletopia_answer("GET", "/raster-ops")["ops"]
+    return tiletopia_answer("GET", "/raster-ops")["ops"]
 
 
 def _published_op(kind: str) -> dict:
@@ -135,7 +135,7 @@ UNFINISHED_JOB_STATES = {"queued": "waiting for its turn", "running": "running"}
 def _job_after_waiting(job_id: str) -> dict:
     deadline = time.monotonic() + LONGEST_WAIT_SECONDS
     while True:
-        job = _tiletopia_answer("GET", f"/jobs/{job_id}")
+        job = tiletopia_answer("GET", f"/jobs/{job_id}")
         if job["status"] not in UNFINISHED_JOB_STATES or time.monotonic() >= deadline:
             return job
         time.sleep(SECONDS_BETWEEN_POLLS)
@@ -143,9 +143,9 @@ def _job_after_waiting(job_id: str) -> dict:
 
 def _result_numbers(asset_id: str, asset_type: str) -> dict:
     if asset_type == "imagery":
-        tilejson = _tiletopia_answer("GET", f"/assets/{asset_id}/imagery/tilejson.json")
+        tilejson = tiletopia_answer("GET", f"/assets/{asset_id}/imagery/tilejson.json")
         return {"summary": tilejson["summary"], "bounds": tilejson["bounds"]}
-    summary = _tiletopia_answer("GET", f"/assets/{asset_id}/documents/summary.json")
+    summary = tiletopia_answer("GET", f"/assets/{asset_id}/documents/summary.json")
     return {"summary": summary}
 
 
@@ -168,7 +168,11 @@ def _run_op(kind: str, raster: str, settings: str | None, options: dict) -> str:
         "op": {**json.loads(settings or "{}"), "kind": kind},
         **{name: value for name, value in options.items() if value is not None},
     }
-    started = _tiletopia_answer("POST", "/raster-ops", body, RUN_REQUEST_TIMEOUT_SECONDS)
+    started = tiletopia_answer("POST", "/raster-ops", body, RUN_REQUEST_TIMEOUT_SECONDS)
+    return result_of(started, kind, title, {"op": kind, "description": op["description"]})
+
+
+def result_of(started: dict, label: str, title: str, about: dict) -> str:
     asset_id, asset_type = started["id"], started["asset_type"]
     try:
         job = _job_after_waiting(started["job_id"])
@@ -176,14 +180,14 @@ def _run_op(kind: str, raster: str, settings: str | None, options: dict) -> str:
         numbers = _result_numbers(asset_id, asset_type) if is_done else {}
     except RasterOpFailed as error:
         raise RasterOpFailed(
-            f"{kind} was started and its result is asset {asset_id}, but then {error}"
+            f"{label} was started and its result is asset {asset_id}, but then {error}"
         ) from error
 
     shown_by = _viewer_action(asset_id, asset_type, title)
     if job["status"] in UNFINISHED_JOB_STATES:
         state = UNFINISHED_JOB_STATES[job["status"]]
         return (
-            f"{kind} is still {state} after {LONGEST_WAIT_SECONDS} seconds. It goes on without "
+            f"{label} is still {state} after {LONGEST_WAIT_SECONDS} seconds. It goes on without "
             f"this chat, so do not run it again. Tell the user that {title} is still {state} "
             "on the server and that the result will be in the Assets panel when it is done. "
             f"The result is asset {asset_id}. When the user asks for it and list_tilesets has "
@@ -191,12 +195,11 @@ def _run_op(kind: str, raster: str, settings: str | None, options: dict) -> str:
         )
     if not is_done:
         reason = f": {job['error']}" if job["error"] else ""
-        raise RasterOpFailed(f"{kind} ended as {job['status']}{reason}")
+        raise RasterOpFailed(f"{label} ended as {job['status']}{reason}")
 
     answer = {
         "asset_id": asset_id,
-        "op": kind,
-        "description": op["description"],
+        **about,
         **numbers,
         "grid": started["grid"],
         "note": (
@@ -206,6 +209,11 @@ def _run_op(kind: str, raster: str, settings: str | None, options: dict) -> str:
     }
     command = {"action": "run", "params": shown_by}
     return f"{json.dumps(answer)}\n{VIEWER_COMMAND_MARKER}{json.dumps(command)}"
+
+
+def error_answer(error: RasterOpFailed) -> str:
+    # tiletopia's error texts can include a file name, and viewer markers start with two underscores
+    return "ERROR: " + re.sub("_{2,}", "_", str(error))
 
 
 def raster_op(
@@ -240,8 +248,7 @@ def raster_op(
             return json.dumps(_published_op(op))
         return _run_op(op, raster, settings, options)
     except RasterOpFailed as error:
-        # tiletopia's error texts can include a file name, and viewer markers start with two underscores
-        return "ERROR: " + re.sub("_{2,}", "_", str(error))
+        return error_answer(error)
 
 
 TOOL_FUNCTION = raster_op

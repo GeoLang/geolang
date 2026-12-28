@@ -1,0 +1,7 @@
+id = "vegetation-this-summer"
+prompt = "map the vegetation in Interlaken in June, July and August 2026 from satellite images"
+notes = "One period and the vegetation index. An index of a period is satellite_images, not a layer of the viewer."
+tool = "satellite_images"
+
+[expect]
+args = { measure = "ndvi", period = ["2026-06-01", "2026-08-31"], place = "Interlaken" }

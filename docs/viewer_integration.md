@@ -12,13 +12,13 @@ A tool returns the command as a marker in its result string:
 __VIEWER_CMD__:{"action": "<name>", "params": { ... }}
 ```
 
-`agent_event_stream` pulls every such marker out of the results of `viewer_control`, `sql_query` and `raster_op`, and the AG-UI encoder sends each one as a `CUSTOM` event. A marker in any other tool's result or in the model's text is ignored, because a layer's names and attributes can contain one.
+`agent_event_stream` pulls every such marker out of the results of `viewer_control`, `sql_query`, `raster_op` and `satellite_images`, and the AG-UI encoder sends each one as a `CUSTOM` event. A marker in any other tool's result or in the model's text is ignored, because a layer's names and attributes can contain one.
 
 ```json
 { "type": "CUSTOM", "name": "viewer_cmd", "value": { "action": "<name>", "params": { ... } } }
 ```
 
-This service emits two actions: `run` from `viewer_control` and `raster_op`, and `sql_query` from the tool of that name. `raster_op` runs `data.add_service` for a raster result and `data.import_url` for lines and polygons.
+This service emits two actions: `run` from `viewer_control`, `raster_op` and `satellite_images`, and `sql_query` from the tool of that name. `raster_op` runs `data.add_service` for a raster result and `data.import_url` for lines and polygons.
 
 ## `viewer_control` with `action='run'`
 

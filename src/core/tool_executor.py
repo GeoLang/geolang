@@ -75,6 +75,7 @@ TOOL_SCOPES = {
     "query_elements": (TILETOPIA_READ_SCOPE,),
     "raster_op": (TILETOPIA_READ_SCOPE, TILETOPIA_RASTER_OPS_SCOPE),
     "raster_values": (TILETOPIA_READ_SCOPE,),
+    "satellite_images": (TILETOPIA_READ_SCOPE, TILETOPIA_RASTER_OPS_SCOPE),
     "run_workflow": (GEODUKT_RUN_SCOPE,),
     "spatial_autocorrelation": (GEODUKT_RUN_SCOPE,),
     "regression": (GEODUKT_RUN_SCOPE,),
@@ -85,8 +86,9 @@ API_PROCESS_TOOLS = frozenset(
     {
         # agora's security group on AWS admits the API process and not the executor
         "asset_readings",
-        # raster_op waits up to three minutes for tiletopia, and the executor has two worker slots
+        # raster_op and satellite_images wait up to three minutes for tiletopia, and the executor has two worker slots
         "raster_op",
+        "satellite_images",
     }
 )
 
