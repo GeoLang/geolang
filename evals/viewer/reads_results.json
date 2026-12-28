@@ -1,5 +1,6 @@
 {
   "analysis.cross_section": "2.33 km of ground: lowest 8 m, highest 41 m, 33 m of climb and 12 m of descent.",
+  "analysis.surface": "Drew \"Kriging of lead, Sensors\" from 84 points. Its cells run from 12.4 to 318, mean 96.1. Typical error at a point left out: 23.1, in the unit of the column.",
   "analysis.terrain_profile": "2.33 km of ground: lowest 8 m, highest 41 m, 33 m of climb and 12 m of descent.",
   "bim.enter": "BIM mode is on for Buildings with walk navigation. Its storeys are: Level 1, Level 2, Level 3.",
   "bim.show_storey": "Showing Level 2 and what is below it in Buildings, 2 storeys and 9 elements. The order comes from the middle height of each storey's elements, because the element API has no storey elevation.",

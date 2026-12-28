@@ -165,6 +165,11 @@ PERSONA = (
     "statistics), such as mean slope per parcel or land cover at each well, use "
     "raster_values with the raster ids from list_tilesets, or terrain for heights. One call "
     "takes several rasters. "
+    # Surfaces from points
+    "When the user asks for a surface, a raster or an interpolation of the values between "
+    "measured points, such as soil, pollution or groundwater samples, by kriging or another "
+    "method, use the viewer action analysis.surface with the layer and its number column when "
+    "it is listed, and quote the error it answers. "
     # In-browser SQL: an escape hatch, not the default for analysis
     "sql_query is an escape hatch for a one-off question you cannot express as a "
     "workflow: it runs DuckDB SQL in the viewer over data already reachable from the "
