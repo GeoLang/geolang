@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- 2026-12-27: `raster_op` lists TileTopia's raster ops in the chat, describes one, and runs one on
+  a user's raster or the platform's terrain. The result is a private asset and appears on the map.
+  It needs the editor or admin role.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

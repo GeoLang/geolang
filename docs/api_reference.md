@@ -178,11 +178,11 @@ The MCP token carries the private claim `geolang_use: "mcp"`, which only opens t
 | `ptolemy_query` | `ptolemy:read` |
 | `list_tilesets` | `tiletopia:read` |
 | `query_elements` | `tiletopia:read` |
-| `raster_op` | `tiletopia:read`, `tiletopia:write` |
+| `raster_op` | `tiletopia:read`, `tiletopia:raster-ops` |
 | `asset_readings` | `agora:read` |
 | `run_workflow` | `geodukt:run` |
 
-Every other tool gets an empty array. The downstream services enforce the exact scope strings, with no role fallback. The source role also caps the exchange: a viewer role can receive the read scopes but not `geodukt:run` or `tiletopia:write`, and is told which role the tool needs. `/chat/agui` and `POST /tools/{name}` use the same exchange.
+Every other tool gets an empty array. The downstream services enforce the exact scope strings, with no role fallback. The source role also caps the exchange: a viewer role can receive the read scopes but not `geodukt:run` or `tiletopia:raster-ops`, and is told which role the tool needs. `/chat/agui` and `POST /tools/{name}` use the same exchange.
 
 A bound result is written with a separate `agora:write` token minted after the tool returns. The tool and the executor never receive that token. The live document bridge's `agent:<sub>` WebSocket token is also role-free and limited to `agora:write`.
 
