@@ -1,0 +1,8 @@
+id = "buildings-of-my-photo"
+prompt = "find the buildings in my aerial photo, asset 5d2c8f16-94ab-4e07-b3f1-6e0a7d9c2b48"
+notes = "Scores the raster_op call. The stack has no such asset, so the run is refused and nothing is drawn. The op is only listed by a TileTopia that has the model."
+tool = "raster_op"
+
+[expect]
+action = "run"
+args = { op = "find_buildings", raster = "5d2c8f16-94ab-4e07-b3f1-6e0a7d9c2b48" }

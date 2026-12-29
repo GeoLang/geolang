@@ -238,9 +238,9 @@ def raster_op(
     metres_per_height_unit: float = None,
 ) -> str:
     """
-    Compute a new raster or lines from the user's raster or from the platform's terrain:
-    slope, contours, streams, watersheds, visible ground, flood depth, walking time, band
-    math and more. list names the ops, describe gives one op's settings, run computes it,
+    Compute a new raster, lines or areas from the user's raster or from the platform's
+    terrain: slope, contours, streams, watersheds, visible ground, flood depth, walking time,
+    band math, buildings in an aerial photo and more. list names the ops, describe gives one op's settings, run computes it,
     adds the result to the map and answers with its numbers. Call describe before run. When
     a run is refused, fix what the refusal names: a larger cell_size or a smaller region.
     """

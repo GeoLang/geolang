@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-28: the chat finds the buildings in an uploaded aerial photo with `raster_op` and TileTopia's op
+  `find_buildings`.
 - 2026-12-28: what is visible from a point on an uploaded DEM goes to the viewer action
   `analysis.viewshed` with the DEM's id. The chat used the platform's terrain and said that it was the DEM.
 - 2026-12-28: the chat repairs lines and areas, cuts areas with lines and draws the skeleton of areas
