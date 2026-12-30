@@ -151,9 +151,12 @@ async def caller_disconnected_event(
 
     async def set_on_disconnect() -> None:
         # uvicorn answers receive with http.disconnect once the socket closes
-        while (await request.receive())["type"] != "http.disconnect":
-            pass
-        caller_disconnected.set()
+        try:
+            while (await request.receive())["type"] != "http.disconnect":
+                pass
+        finally:
+            # anyio keeps a cancelled request waiting for its thread, so this is the only signal at shutdown
+            caller_disconnected.set()
 
     watcher = asyncio.create_task(set_on_disconnect())
     try:

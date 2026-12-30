@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a user's raster or the platform's terrain. The result is a private asset and appears on the map.
   It needs the editor or admin role.
 
+### Fixed
+- 2026-12-30: a request that is cancelled at shutdown ends its tool worker. With anyio 4.17.0 the worker kept running.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
