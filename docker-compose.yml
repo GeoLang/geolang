@@ -28,10 +28,6 @@ services:
       GEOLANG_TOOL_RUNS_AT_ONCE_PER_CALLER: "${GEOLANG_TOOL_RUNS_AT_ONCE_PER_CALLER:-}"
       GEOLANG_OUTPUT_MEGABYTES_PER_CALLER_PER_DAY: "${GEOLANG_OUTPUT_MEGABYTES_PER_CALLER_PER_DAY:-}"
       SIBYL_URL: "http://sibyl:8090"
-      QT_QPA_PLATFORM: "offscreen"
-      QGIS_PREFIX_PATH: "/usr"
-      PYTHONPATH: "/usr/lib/python3/dist-packages:/usr/lib/qgis/python"
-      LD_LIBRARY_PATH: "/usr/lib/qgis"
     ports:
       - "8080:8080"
 

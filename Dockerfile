@@ -1,40 +1,20 @@
-# Debian bookworm base so the QGIS apt packages (whose python bindings are built
-# for debian's python3.11) match this image's CPython 3.11.
 FROM python:3.11-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
     TOOL_EXEC_DIR=/app/geolang \
-    QT_QPA_PLATFORM=offscreen \
-    QGIS_PREFIX_PATH=/usr \
     GDAL_SKIP="VRT OGR_VRT GDALG" \
     PATH=/opt/venv/bin:$PATH
 
-# Build tools for the geo stack's C extensions, QGIS, locales, curl for healthchecks.
-# The QGIS apt keyring is vendored: download.qgis.org goes 503 for hours at a time.
-# qgis.org answers 503 now and then too.
-COPY qgis-archive-keyring.gpg /etc/apt/keyrings/qgis-archive-keyring.gpg
+# osmium loads libexpat, the node of playwright loads libatomic, curl is for healthchecks
 RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y \
     curl \
-    gnupg \
     ca-certificates \
-    python3-dev \
-    gcc \
-    g++ \
-    libgeos-dev \
-    libproj-dev \
-    lsb-release \
+    libatomic1 \
+    libexpat1 \
     locales \
     && echo "en_US.UTF-8 UTF-8" > /etc/locale.gen \
     && locale-gen en_US.UTF-8 \
     && update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 \
-    && chmod a+r /etc/apt/keyrings/qgis-archive-keyring.gpg \
-    && printf 'Types: deb deb-src\nURIs: https://qgis.org/debian\nSuites: bookworm\nArchitectures: amd64\nComponents: main\nSigned-By: /etc/apt/keyrings/qgis-archive-keyring.gpg\n' > /etc/apt/sources.list.d/qgis.sources \
-    && apt-get -o Acquire::Retries=5 update \
-    && apt-get -o Acquire::Retries=5 install -y \
-        qgis \
-        python3-qgis \
-        qgis-plugin-grass \
-        qgis-providers \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

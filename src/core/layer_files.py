@@ -67,7 +67,7 @@ def source_values(source_layers: list) -> dict[str, str]:
 
 
 def is_source_column(name: str) -> bool:
-    # joins in geopandas, QGIS and geodukt rename the column when both layers have it
+    # joins in geopandas and geodukt rename the column when both layers have it
     return any(column in name for column in SOURCE_COLUMNS)
 
 
@@ -147,18 +147,3 @@ def open_raster_file(path):
             f"Name one of {', '.join(RASTER_FILE_SUFFIXES)}"
         )
     return rasterio.open(path, driver=RASTER_DRIVER)
-
-
-def require_file_matches_suffix(path) -> None:
-    name = Path(path).name
-    try:
-        if Path(path).suffix.lower() in RASTER_FILE_SUFFIXES:
-            open_raster_file(path).close()
-        else:
-            read_layer_file(path, rows=1)
-    except LayerFileRefused:
-        raise
-    except Exception as error:
-        raise LayerFileRefused(
-            f"'{name}' does not hold the format its suffix names: {error}"
-        ) from error

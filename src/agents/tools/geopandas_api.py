@@ -5,7 +5,7 @@ from src.core.utils import tool_input_path, tool_output_path
 
 from ._attribute_filter import attribute_filter_mask
 
-ALLOWED_FUNCTIONS = {"read_file", "filter"}
+ALLOWED_FUNCTIONS = {"read_file", "filter", "color_neighbours"}
 # the 50m world countries layer has 242 rows
 READ_FILE_ROW_LIMIT = 300
 
@@ -13,7 +13,10 @@ READ_FILE_ROW_LIMIT = 300
 class GeopandasArgs(BaseModel):
     function_name: str = Field(
         ...,
-        description="One of: read_file, filter",
+        description=(
+            "One of: read_file, filter, color_neighbours (touching polygons get different "
+            "color_id values)"
+        ),
     )
     filter_query: Optional[str] = Field(
         None,
@@ -24,7 +27,7 @@ class GeopandasArgs(BaseModel):
         description="Filename of a layer in outputs/, user_data/ or a natural earth set",
     )
     output_path: Optional[str] = Field(
-        None, description="Output filename for filter"
+        None, description="Output filename for filter and color_neighbours"
     )
     columns: Optional[str] = Field(
         None,
@@ -35,6 +38,18 @@ class GeopandasArgs(BaseModel):
     )
 
 
+def neighbour_color_ids(polygons) -> list[str]:
+    import networkx as nx
+
+    neighbours = nx.Graph()
+    neighbours.add_nodes_from(range(len(polygons)))
+    pairs = polygons.sindex.query(polygons.geometry, predicate="intersects").T.tolist()
+    neighbours.add_edges_from((one, other) for one, other in pairs if one != other)
+    colors = nx.greedy_color(neighbours, strategy="DSATUR")
+    # viewtopia draws a text column with one colour per value, and a number column in only five classes
+    return [str(colors[row] + 1) for row in range(len(polygons))]
+
+
 def geopandas_api(
     function_name: str,
     dataset_path: Optional[str] = None,
@@ -43,7 +58,7 @@ def geopandas_api(
     columns: Optional[str] = None,
 ) -> str:
     """
-    Read the columns and values of a layer, or filter it by column comparisons.
+    Read the columns and values of a layer, filter it by column comparisons, or color neighbours apart.
     """
     kwargs = {
         k: v for k, v in locals().items() if k != "function_name" and v is not None
@@ -90,6 +105,22 @@ def geopandas_api(
         return "\n".join(log) + (
             f"\n\nRESULT: ✅ Filtered to {len(filtered)} features. "
             f"Saved to outputs/{output_name}"
+        )
+
+    if func_name == "color_neighbours":
+        if not dataset_path:
+            raise ValueError("color_neighbours needs dataset_path")
+
+        gdf = read_layer_file(dataset_path)
+        if not set(gdf.geom_type.dropna()) <= {"Polygon", "MultiPolygon"}:
+            raise ValueError("color_neighbours needs a layer of polygons")
+        colored = gdf.assign(color_id=neighbour_color_ids(gdf))
+        output_name = output_path or "colored.gpkg"
+        replace_geopackage(colored, tool_output_path("output_path", output_name))
+        log.append("\n=== SUCCESS ===")
+        return "\n".join(log) + (
+            f"\n\nRESULT: ✅ {len(colored)} polygons in {colored['color_id'].nunique()} "
+            f"colours, shade by color_id. Saved to outputs/{output_name}"
         )
 
     gdf = read_layer_file(dataset_path)

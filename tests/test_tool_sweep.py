@@ -9,16 +9,11 @@ differs by the stack, not by the arguments.
 
 The sample layers are uploaded through `POST /upload` exactly as the nightly
 stages them, into a tmp_path tree rather than the checkout.
-
-The QGIS tools are offline too, and run here wherever the QGIS bindings are
-importable: the platform image, which is where the README runs this suite. On a
-checkout without them the test skips rather than passes.
 """
 
 import ast
 import json
 import re
-from functools import lru_cache
 from pathlib import Path
 
 import httpx
@@ -28,7 +23,6 @@ from fastapi.testclient import TestClient
 from src.agents.tool_imports import missing_packages
 from src.api import server
 from src.core import utils
-from src.core.qgis_session import QgisUnavailable, qgis_session
 from src.core.tool_failures import is_tool_failure
 from src.core.utils import caller_outputs_dir
 from tool_sweep.arguments import (
@@ -49,16 +43,6 @@ client = TestClient(server.app)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OFFLINE_TOOLS = [name for name, sample in SWEEP_ARGUMENTS.items() if sample.offline]
-
-
-@lru_cache(maxsize=1)
-def qgis_starts_here() -> bool:
-    """Whether QGIS runs in this process, asked the way the tools ask."""
-    try:
-        qgis_session()
-    except QgisUnavailable:
-        return False
-    return True
 
 
 @pytest.fixture
@@ -103,11 +87,6 @@ def tool_module_paths() -> dict[str, Path]:
 
 
 def test_the_manifest_offers_every_catalogue_tool_this_install_can_run():
-    """QGIS is absent outside the platform image, so pyqgis_api is absent too.
-
-    Anything else leaving the manifest is a tool that broke, not a tool this
-    install cannot satisfy.
-    """
     names = manifest_names()
     assert names <= set(SWEEP_ARGUMENTS)
 
@@ -120,9 +99,6 @@ def test_the_manifest_offers_every_catalogue_tool_this_install_can_run():
 
 @pytest.mark.parametrize("name", OFFLINE_TOOLS)
 def test_offline_tool_runs_through_the_route(staged_layers, name):
-    if SWEEP_ARGUMENTS[name].needs_qgis and not qgis_starts_here():
-        pytest.skip("no QGIS bindings here; the nightly runs this in the platform image")
-
     response = client.post(f"/tools/{name}", json={"args": SWEEP_ARGUMENTS[name].args})
 
     assert response.status_code == 200

@@ -24,18 +24,8 @@ uploads them itself.
 The sweep posts the entry's `manifest_toml` to `/workflow/approve` first, which
 is the call the approve button makes.
 
-`needs_qgis` marks the tools that need the QGIS bindings, which only the
-platform image has. They are offline, so the per-push suite runs them wherever
-QGIS starts and skips them where it does not.
-
 `expected_failure` is text the tool's failure must contain, for a tool the stack
 has no data for. Any other answer, a success included, fails the sweep.
-
-`crashes_executor` marks a tool that takes the process down with it. Nothing is
-marked today: the QGIS four each built their own QgsApplication, and whichever
-ran second segfaulted, until they moved to one session per process. The nightly
-runs marked tools anyway, `--skip-crashing` leaves them out of a run that needs
-the rest of the table to mean something.
 
 Arguments stay small: a few hundred metres of Monaco, five points, buffers under
 a kilometre.
@@ -141,8 +131,6 @@ class ToolSample:
     args: dict = field(default_factory=dict)
     external: bool = False
     offline: bool = False
-    needs_qgis: bool = False
-    crashes_executor: bool = False
     after: str | None = None
     needs_approval: bool = False
     expected_failure: str | None = None
@@ -421,21 +409,5 @@ SWEEP_ARGUMENTS: dict[str, ToolSample] = {
             "output_filename": "sweep_gaps",
         },
         external=True,
-    ),
-    "check_qgis_status": ToolSample(offline=True, needs_qgis=True),
-    "list_qgis_algorithms": ToolSample(offline=True, needs_qgis=True),
-    "run_qgis_algorithm": ToolSample(
-        args={
-            "algorithm_id": "native:buffer",
-            "parameters": f'{{"INPUT": "{POINTS_LAYER}", "DISTANCE": 0.002}}',
-            "output_filename": "sweep_qgis_buffer.gpkg",
-        },
-        offline=True,
-        needs_qgis=True,
-    ),
-    "pyqgis_api": ToolSample(
-        args={"function_name": "QgsVectorLayer", "uri": POINTS_LAYER},
-        offline=True,
-        needs_qgis=True,
     ),
 }

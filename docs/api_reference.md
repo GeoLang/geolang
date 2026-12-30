@@ -116,7 +116,7 @@ sibyl reads the manifest, picks a tool, and posts the arguments back for GeoLang
 ```
 `name` is the tool function's name, `description` its docstring, and `parameters` the JSON schema of the module's `TOOL_SCHEMA`. A module without a schema is left out.
 
-A tool is offered only where the packages it needs are installed. The tools import their dependencies inside their function bodies, so [`src/agents/tool_imports.py`](../src/agents/tool_imports.py) reads each module's source instead. An import inside a `try` that catches `ImportError` is optional, and so is one inside a `try` catching `Exception`, unless that `try` wraps the whole tool body. `qgis` counts as installed when it resolves on the QGIS system paths that `qgis_session` adds to `sys.path` at call time. The startup log names each tool left out and the packages it needs.
+A tool is offered only where the packages it needs are installed. The tools import their dependencies inside their function bodies, so [`src/agents/tool_imports.py`](../src/agents/tool_imports.py) reads each module's source instead. An import inside a `try` that catches `ImportError` is optional, and so is one inside a `try` catching `Exception`, unless that `try` wraps the whole tool body. The startup log names each tool left out and the packages it needs.
 
 ### `POST /tools/{name}`
 Request `{ "args": { "place_name": "Paris" } }`, response `{ "result": "<string>" }`. `404` for an unknown tool. A dotted name such as `layers.set_visible` gets a `404` whose detail says to run it through `viewer_control`. Bad arguments and tool exceptions come back as `200` with a `result` starting with ❌, so the agent can read the failure and recover. Calls can take minutes.
@@ -229,11 +229,10 @@ The same header names the map `asset_readings` answers about, so a question abou
 
 ## Tool catalogue
 
-49 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
+45 tools live under [`src/agents/tools/`](../src/agents/tools/). GeoLang loads
 their modules from disk for every manifest or execution request. `GET /tools` gives the
 available catalogue for this installation. A module whose dependencies are
-missing is omitted and logged. For example, `pyqgis_api` requires the QGIS
-Python bindings. MCP applies its own [filters](#mcp) to the same catalogue.
+missing is omitted and logged. MCP applies its own [filters](#mcp) to the same catalogue.
 
 The tool categories are:
 
@@ -257,11 +256,11 @@ The tool categories are:
 
 Every step of a `__PLAN__` payload carries `runs_caller_code`. It is true when the step's `operation` names a tool module that sets `TOOL_RUNS_CALLER_CODE = True`, so the plan panel can mark that step before the user approves. The tool's own declaration is the only source. geodukt rejects any operation it does not have, so the flag can only be true on a geodukt build without `/validate`, where the plan is `validated: false` and nothing checked the manifest.
 
-Files `ptolemy_query` and `query_network` write have the dataset's id in `ptolemy_dataset_id` and its credit line in `ptolemy_attribution`. The tools that make a layer from others, `run_qgis_algorithm` and `run_workflow` write the values of every input layer to both columns, one per line. The last two do so for `.gpkg`, `.geojson` and `.json` outputs only.
+Files `ptolemy_query` and `query_network` write have the dataset's id in `ptolemy_dataset_id` and its credit line in `ptolemy_attribution`. The tools that make a layer from others and `run_workflow` write the values of every input layer to both columns, one per line. `run_workflow` does so for `.gpkg`, `.geojson` and `.json` outputs only.
 
-**Export and discovery**: `export_to_gpkg`, `list_user_datasets`, `list_outputs`, `list_qgis_algorithms`, `check_qgis_status`, `run_qgis_algorithm`.
+**Export and discovery**: `export_to_gpkg`, `list_user_datasets`, `list_outputs`.
 
-**Escape hatches**: `geopandas_api` (`read_file`, or `filter` with column comparisons), `pyqgis_api` (loads a vector or raster layer, or runs a `native:` or `qgis:` algorithm with only `uri` and `layer_name` as parameters), `viewer_control` (whose only `action` is `run`, naming one entry of the viewer's action catalogue), `emit_ui_spec` (map, table and image hints for the viewer).
+**Escape hatches**: `geopandas_api` (`read_file`, `filter` with column comparisons, or `color_neighbours`, which writes a `color_id` column so that polygons that touch get different values), `viewer_control` (whose only `action` is `run`, naming one entry of the viewer's action catalogue), `emit_ui_spec` (map, table and image hints for the viewer).
 
 Adding a tool takes one module in `src/agents/tools/` exporting `TOOL_FUNCTION` and `TOOL_SCHEMA`, with no restart, plus sample arguments in `tool_sweep/arguments.py`, since the sweep fails on a manifest tool without them. See [architecture.md](architecture.md#tool-manifest-and-execution).
 

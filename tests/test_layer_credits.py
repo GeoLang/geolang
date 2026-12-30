@@ -1,5 +1,3 @@
-import json
-from types import SimpleNamespace
 
 import geopandas as gpd
 import pytest
@@ -12,8 +10,6 @@ from src.agents.tools.cluster_points import cluster_points
 from src.agents.tools.compare_layers import compare_layers
 from src.agents.tools.find_nearest import find_nearest
 from src.agents.tools.query_zonal_population import query_zonal_population
-from src.agents.tools import run_qgis_algorithm as run_qgis_algorithm_module
-from src.agents.tools.run_qgis_algorithm import run_qgis_algorithm
 from src.agents.tools.score_sites import score_sites
 from src.agents.tools.service_gap import service_gap
 from src.agents.tools.spatial_join import spatial_join
@@ -182,53 +178,6 @@ def test_a_dissolve_has_each_credit_of_the_features_it_joined_once(tool_outputs)
     )
 
     assert sorted(credits_in(tool_outputs / "result.gpkg")) == [AREAS_CREDIT, POINTS_CREDIT]
-
-
-class FakeQgisSession:
-    processing = object()
-
-    def algorithm_by_id(self, algorithm_id):
-        types = {"INPUT": "source", "OVERLAY": "source", "LAYERS": "multilayer", "OUTPUT": "sink"}
-        definitions = [
-            SimpleNamespace(name=lambda name=name: name, type=lambda kind=kind: kind)
-            for name, kind in types.items()
-        ]
-        return SimpleNamespace(
-            parameterDefinitions=lambda: definitions,
-            provider=lambda: SimpleNamespace(id=lambda: "native"),
-        )
-
-    def run(self, algorithm_id, parameters):
-        output = gpd.GeoDataFrame(
-            {"count": [1, 2], "ptolemy_attribution_2": ["renamed", None]},
-            geometry=[AREA, AREA],
-            crs="EPSG:4326",
-        )
-        driver = "GPKG" if parameters["OUTPUT"].endswith(".gpkg") else "GeoJSON"
-        output.to_file(parameters["OUTPUT"], driver=driver)
-        return {"OUTPUT": parameters["OUTPUT"]}
-
-
-QGIS_INPUTS = {
-    "two parameters": {"INPUT": "points.gpkg", "OVERLAY": "areas.gpkg|layername=areas"},
-    "a list of layers": {"LAYERS": ["points.gpkg", "areas.gpkg"]},
-}
-
-
-@pytest.mark.parametrize("output", ["result.gpkg", "result.geojson"])
-@pytest.mark.parametrize("inputs", QGIS_INPUTS.values(), ids=QGIS_INPUTS)
-def test_a_qgis_result_has_the_credits_and_datasets_of_its_inputs(
-    monkeypatch, tool_outputs, inputs, output
-):
-    monkeypatch.setattr(run_qgis_algorithm_module, "qgis_session", FakeQgisSession)
-    write_inputs(tool_outputs, "Licence of l'Île", POINTS_CREDIT)
-
-    result = run_qgis_algorithm("native:union", json.dumps(inputs), output)
-
-    assert result.startswith("✅"), result
-    assert credits_in(tool_outputs / output) == [POINTS_CREDIT, "Licence of l'Île"]
-    assert datasets_in(tool_outputs / output) == [POINTS_DATASET, AREAS_DATASET]
-    assert gpd.read_file(tool_outputs / output)["count"].tolist() == [1, 2]
 
 
 def test_credits_go_into_the_named_table_only(tmp_path):

@@ -1,6 +1,6 @@
 """The process that runs tool code, and holds nothing worth stealing.
 
-A tool hands caller-written arguments to geopandas and QGIS, so this
+A tool hands caller-written arguments to geopandas and GDAL, so this
 process is treated as one an attacker may end up inside. It is given no platform
 signing secret, no service account token and no model API key. The only
 platform token it sees is a five-minute role-free bearer with the exact downstream

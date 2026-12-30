@@ -11,7 +11,7 @@ GeoLang is the FastAPI tool service of the GeoLang platform. It runs geospatial 
 ## Features
 
 - Chat requests in plain language, answered with tools that call the platform services Ptolemy, Geokode, Itinera, TileTopia, geodukt and agora
-- Available tools are served to Sibyl over HTTP. MCP exposes the subset that can run without caller code or viewer approval. The HTTP catalogue depends on the installed packages, including the optional QGIS bindings. Tool code runs in the API process or in a separate executor process that holds no platform secret
+- Available tools are served to Sibyl over HTTP. MCP exposes the subset that can run without caller code or viewer approval. The HTTP catalogue depends on the installed packages. Tool code runs in the API process or in a separate executor process that holds no platform secret
 - A chat run leaves out a tool when the viewer's action catalogue offers an action that does its job. The tool module names those actions in `TOOL_SUPERSEDED_BY`, and `/chat/agui` sends sibyl the tool names as `without_tools`. `calculate_isochrones` names `analysis.travel_time`, and `terrain_profile` names `analysis.terrain_profile` and `analysis.cross_section`
 - Plan, approve, then run for multi-step geoprocessing. The model writes a [geodukt](https://github.com/GeoLang/geodukt) TOML manifest, `plan_workflow` validates it and sends the plan to the viewer, the user presses approve, and `run_workflow` executes it. `run_workflow` refuses a manifest that `plan_workflow` never planned, and one the approve button never posted to `POST /workflow/approve`
 - MCP tool calls can write their map layers into a live agora document, so every open viewer redraws while an outside agent works
@@ -45,7 +45,7 @@ docker compose up -d --build
 docker compose logs -f geolang
 ```
 
-That starts geolang on `8080` (FastAPI, tools, QGIS) and sibyl on `8090` (agent loop, sessions, history). sibyl fetches the tool manifest from `http://geolang:8080/tools` and calls back into `/tools/{name}` to run one. Sessions are in sibyl's SQLite database on the `sibyl-data` volume.
+That starts geolang on `8080` (FastAPI, tools) and sibyl on `8090` (agent loop, sessions, history). sibyl fetches the tool manifest from `http://geolang:8080/tools` and calls back into `/tools/{name}` to run one. Sessions are in sibyl's SQLite database on the `sibyl-data` volume.
 
 ### Run the API server on the host
 
@@ -58,7 +58,7 @@ GEOLANG_ALLOW_UNAUTHENTICATED=1 uv run --with-requirements requirements.txt \
 
 The server refuses to start without either `PLATFORM_JWT_SECRET` or `GEOLANG_ALLOW_UNAUTHENTICATED=1`, see [Authenticating the API](#authenticating-the-api).
 
-Both requirements files are needed. `requirements_client.txt` names geopandas but none of osmnx, rasterio, scipy or matplotlib, so with it alone `GET /tools` leaves out every tool that imports one of them. The startup log names each tool left out and the packages it needs. `pyqgis_api` is left out the same way wherever the QGIS bindings are absent.
+Both requirements files are needed. `requirements_client.txt` names geopandas but none of osmnx, rasterio, scipy or matplotlib, so with it alone `GET /tools` leaves out every tool that imports one of them. The startup log names each tool left out and the packages it needs.
 
 `TOOL_EXEC_DIR` defaults to the repo root, found from `src/core/utils.py`. Set it to put `outputs/` and `user_data/` elsewhere.
 
@@ -81,8 +81,6 @@ uv pip install -r requirements_client.txt -r requirements.txt pytest respx
 uv run python -m pytest tests/ -q
 ```
 
-The QGIS tool tests skip where the QGIS bindings are not importable.
-
 `tests/test_nl_evals.py` runs real agent prompts against the local model. It skips unless the geolang API, sibyl on a local profile and the llama server are all up. `NL_EVAL_ALLOW_CLOUD=1` lets it run on a cloud profile, which spends credits.
 
 ```bash
@@ -103,8 +101,8 @@ Calls every tool in the manifest once through `POST /tools/{name}` against a liv
 # PLATFORM_TOKEN is the bearer, a gated stack refuses the call without one
 python -m tool_sweep.runner --base-url http://localhost:5174/agent
 
-# leave out the tools that call a third party, and the ones marked as crashing the executor
-python -m tool_sweep.runner --skip-external --skip-crashing
+# leave out the tools that call a third party
+python -m tool_sweep.runner --skip-external
 
 python -m tool_sweep.runner --only clip_layer,voronoi
 ```
@@ -174,9 +172,7 @@ Gated deployments must also name the browser origins allowed to call the API in 
 
 Open routes: `/health`, `GET /`, `/static/*`, `GET /tools` (sibyl fetches it before anyone has signed in), `GET /debug/tools` (every tool name), `GET /live-data/{token}` (reaches what its token names), and `GET /share/{id}` and `GET /share/{id}/data`. A share reader gets the view and the summary, not the layers behind them. `POST /mcp` and `POST /mcp/token` check a token themselves, see [MCP for outside agents](#mcp-for-outside-agents).
 
-A live token reaches a lot. `geopandas_api` filters a layer by column comparisons the caller writes, `run_qgis_algorithm` runs any allowlisted QGIS vector or raster algorithm with caller-chosen parameters, and `sql_query` sends caller-written SQL to the browser. Together they can read and write everything under the caller's own directories in `outputs/` and `user_data/`. Keep tokens short-lived and out of commits.
-
-`pyqgis_api` takes only `function_name`, `uri` and `layer_name`, so most processing algorithms fail for want of their parameters. Its `uri` goes through `tool_input_path` like every other input path.
+A live token reaches a lot. `geopandas_api` filters a layer by column comparisons the caller writes, and `sql_query` sends caller-written SQL to the browser. Together they can read and write everything under the caller's own directories in `outputs/` and `user_data/`. Keep tokens short-lived and out of commits.
 
 ### Where tool code runs
 
@@ -223,7 +219,7 @@ A tool argument that names a file is a filename, not a path. It is looked up in 
 
 ### OSM extract
 
-`trade_area`, `score_sites`, `service_gap` and `assess_environmental_risk` read OSM features from `TOOL_EXEC_DIR/osm/region.gpkg` when it covers the area asked for. Everywhere else, for `building` tags and for a tag key the file does not have, they ask Overpass. `python -m src.core.osm_extract region.osm.pbf` writes the file with `ogr2ogr`, and does nothing when it is newer than the extract. It takes the date of the data from the header of the extract, and `trade_area` and `score_sites` write it to an `osm_date` column when they counted in the file. A `region.gpkg` from before 2026-12-22 has no date, delete it to have it written again. With an executor configured, the executor is the process that needs the directory, read-only.
+`trade_area`, `score_sites`, `service_gap` and `assess_environmental_risk` read OSM features from `TOOL_EXEC_DIR/osm/region.gpkg` when it covers the area asked for. Everywhere else, for `building` tags and for a tag key the file does not have, they ask Overpass. `python -m src.core.osm_extract region.osm.pbf` writes the file, and does nothing when it is newer than the extract. It stops with an error when ways of the extract are missing from the file, as on a full disk. It takes the date of the data from the header of the extract, and `trade_area` and `score_sites` write it to an `osm_date` column when they counted in the file. A `region.gpkg` from before 2026-12-22 has no date, delete it to have it written again. With an executor configured, the executor is the process that needs the directory, read-only.
 
 A query that Overpass answers with 502, at capacity, is sent again after 5, 10, 20 and 40 seconds.
 

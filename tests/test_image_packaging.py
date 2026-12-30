@@ -7,13 +7,11 @@ DOCKERFILE = REPOSITORY_ROOT / "Dockerfile"
 DOCKERIGNORE = REPOSITORY_ROOT / ".dockerignore"
 
 EXPECTED_COPY_SOURCES = {
-    "qgis-archive-keyring.gpg",
     "requirements_client.txt",
     "requirements.txt",
     "src/",
 }
 EXPECTED_CONTEXT_INCLUDES = {
-    "!qgis-archive-keyring.gpg",
     "!requirements_client.txt",
     "!requirements.txt",
     "!src/",

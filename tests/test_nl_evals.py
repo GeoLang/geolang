@@ -382,9 +382,9 @@ def test_neighbouring_countries_get_different_colours():
         viewer_request(),
     )
 
-    algorithms = [parse_args(args).get("algorithm_id") for args in res.calls("run_qgis_algorithm")]
-    assert "qgis:topologicalcoloring" in algorithms, (
-        f"no topological colouring, called {[n for n, _ in res.tool_calls]}"
+    functions = [parse_args(args).get("function_name") for args in res.calls("geopandas_api")]
+    assert "color_neighbours" in functions, (
+        f"color_neighbours was not run, called {[n for n, _ in res.tool_calls]}"
     )
     assert shades_by(res, "color_id"), f"the result was not shaded by color_id: {res.ui_spec}"
 

@@ -74,3 +74,36 @@ def test_the_logged_arguments_are_only_the_ones_given(countries):
     arguments = next(line for line in result.splitlines() if line.startswith("Arguments:"))
     assert "module" not in arguments
     assert "'columns': 'NAME'" in arguments
+
+
+def test_touching_polygons_get_different_color_ids(outputs):
+    from shapely.geometry import Polygon, box
+
+    triangle = Polygon([(0, 0), (2, 3), (4, 0)])
+    centre = (2, 1)
+    # each piece touches the other two, the island touches nothing
+    pieces = [
+        Polygon([start, end, centre])
+        for start, end in zip(triangle.exterior.coords, triangle.exterior.coords[1:])
+    ]
+    gpd.GeoDataFrame(
+        {"name": ["left", "right", "bottom", "island", "no shape"]},
+        geometry=[*pieces, box(8, 8, 9, 9), None],
+        crs="EPSG:4326",
+    ).to_file(outputs / "parishes.gpkg", driver="GPKG")
+
+    result = geopandas_api(
+        function_name="color_neighbours",
+        dataset_path="parishes.gpkg",
+        output_path="colored.gpkg",
+    )
+
+    assert "5 polygons in 3 colours" in result
+    colored = gpd.read_file(outputs / "colored.gpkg").set_index("name")["color_id"]
+    assert set(colored[["left", "right", "bottom"]]) == {"1", "2", "3"}
+    assert colored["island"] in {"1", "2", "3"}
+
+
+def test_coloring_neighbours_refuses_a_layer_of_points(countries):
+    with pytest.raises(ValueError, match="needs a layer of polygons"):
+        geopandas_api(function_name="color_neighbours", dataset_path=countries)

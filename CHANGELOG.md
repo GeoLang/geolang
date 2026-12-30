@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-30: `geopandas_api` with `color_neighbours` numbers the polygons of a layer so that polygons that touch get
+  different colours.
 - 2026-12-28: the chat finds the buildings in an uploaded aerial photo with `raster_op` and TileTopia's op
   `find_buildings`.
 - 2026-12-28: what is visible from a point on an uploaded DEM goes to the viewer action
@@ -30,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - 2026-12-30: a request that is cancelled at shutdown ends its tool worker. With anyio 4.17.0 the worker kept running.
+
+### Removed
+- 2026-12-30: QGIS, because it is GPL. The tools `run_qgis_algorithm`, `list_qgis_algorithms`, `check_qgis_status` and
+  `pyqgis_api` are gone. The image has no QGIS or `gdal-bin` packages and can be built for arm64.
+- 2026-12-30: `--skip-crashing` of the tool sweep, no tool was marked for it.
 
 ## [0.4.0] - 2026-12-24
 

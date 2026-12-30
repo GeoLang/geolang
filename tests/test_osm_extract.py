@@ -1,4 +1,3 @@
-import shutil
 import sys
 from types import SimpleNamespace
 
@@ -19,6 +18,7 @@ from src.core.osm_extract import (
     COVERAGE_LAYER,
     TAG_KEYS,
     build_osm_extract,
+    require_every_way,
     write_coverage,
 )
 
@@ -123,10 +123,11 @@ OSM_FILE = """<osm version="0.6">
 <node id="3" lat="43.732" lon="7.421"/>
 <node id="4" lat="43.732" lon="7.422"/>
 <way id="10"><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="2"/><tag k="shop" v="supermarket"/></way>
+<way id="11"><nd ref="1"/><nd ref="3"/><nd ref="4"/><nd ref="1"/><tag k="landuse" v="grass"/></way>
+<relation id="20"><member type="way" ref="11" role="outer"/><tag k="type" v="multipolygon"/></relation>
 </osm>"""
 
 
-@pytest.mark.skipif(shutil.which("ogr2ogr") is None, reason="needs ogr2ogr")
 def test_an_osm_file_becomes_an_extract(extract, overpass, tmp_path):
     source = tmp_path / "region.osm"
     source.write_text(OSM_FILE)
@@ -137,6 +138,19 @@ def test_an_osm_file_becomes_an_extract(extract, overpass, tmp_path):
     assert sorted(found.geom_type) == ["MultiPolygon", "Point"]
     osm_features_inside(box(7.45, 43.72, 7.48, 43.74), {"amenity": "cafe"})
     assert overpass == [{"amenity": "cafe"}]
+
+
+def test_an_extract_without_all_ways_is_refused(extract, tmp_path):
+    source = tmp_path / "region.osm"
+    source.write_text(OSM_FILE)
+    build_osm_extract(source, extract)
+    footway = '<way id="12"><nd ref="1"/><nd ref="4"/><tag k="highway" v="footway"/></way>'
+    longer = tmp_path / "longer.osm"
+    longer.write_text(OSM_FILE.replace("<relation", f"{footway}\n<relation"))
+
+    require_every_way(source, extract)
+    with pytest.raises(RuntimeError, match="1 ways of .*longer.osm are missing"):
+        require_every_way(longer, extract)
 
 
 @pytest.mark.parametrize(

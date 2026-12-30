@@ -49,8 +49,8 @@ NOT_APPROVED = (
     "ERROR: the user has not approved this plan, so it cannot run. The manifest "
     "is fine and you have done nothing wrong. Approving is theirs alone: they "
     "press Approve on the plan in the viewer, and no tool you can call does it "
-    "for them. Do NOT retry this call, and do NOT fall back to sql_query, "
-    "geopandas_api or pyqgis_api to do the work another way. Tell the user the "
+    "for them. Do NOT retry this call, and do NOT fall back to sql_query "
+    "or geopandas_api to do the work another way. Tell the user the "
     "plan is ready and ask them to approve it."
 )
 
@@ -137,8 +137,8 @@ def run_approved_manifest(
         return (
             "ERROR: this session cannot execute workflows, it has no credentials "
             f"for geodukt ({error_text}). The plan itself is fine. Do NOT "
-            "retry this, and do NOT fall back to sql_query, geopandas_api or "
-            "pyqgis_api to do the work another way. Tell the user the plan is "
+            "retry this, and do NOT fall back to sql_query or "
+            "geopandas_api to do the work another way. Tell the user the plan is "
             "ready and that they approve it in the viewer to run it."
         )
     if resp.status_code >= 400 and not is_record:

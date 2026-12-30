@@ -152,7 +152,6 @@ def download_natural_earth_dataset(
             )
 
         out_name = output_filename or f"{dataset}_filtered"
-        # QGIS cannot open the layer without it
         if not out_name.endswith(GPKG_EXTENSION):
             out_name += GPKG_EXTENSION
         out_path = tool_output_path("output_filename", out_name)

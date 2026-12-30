@@ -967,7 +967,7 @@ def test_an_unauthorized_run_tells_the_model_to_stop_and_ask(geodukt):
     assert "cannot execute workflows" in result
     assert "approve it in the viewer" in result
     # the exact fallbacks it reached for when the error said nothing useful
-    for tool in ("sql_query", "geopandas_api", "pyqgis_api"):
+    for tool in ("sql_query", "geopandas_api"):
         assert tool in result
     assert "__RUN__" not in result
 

@@ -1,6 +1,6 @@
 """Where a tool call runs: in this process, or in the isolated executor.
 
-A tool hands caller-written arguments to geopandas and QGIS, so a
+A tool hands caller-written arguments to geopandas and GDAL, so a
 process that runs one can be made to run other things. This process holds the
 platform signing secret, which is worth every user's identity on every service
 in the platform. With `GEOLANG_EXECUTOR_URL` set the call is forwarded to a

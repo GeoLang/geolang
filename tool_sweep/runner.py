@@ -2,7 +2,7 @@
 
   python -m tool_sweep.runner                                   # localhost:8080
   python -m tool_sweep.runner --base-url http://localhost:5174/agent
-  python -m tool_sweep.runner --skip-external --skip-crashing   # deterministic
+  python -m tool_sweep.runner --skip-external                   # deterministic
   python -m tool_sweep.runner --only clip_layer,voronoi
 
 `PLATFORM_TOKEN` is the bearer for every request. Without it the sweep runs
@@ -151,11 +151,6 @@ def main() -> int:
         action="store_true",
         help="leave out the tools that can reach a third-party host",
     )
-    parser.add_argument(
-        "--skip-crashing",
-        action="store_true",
-        help="leave out the tools marked as taking the executor down with them",
-    )
     parser.add_argument("--only", help="comma-separated tool names")
     parser.add_argument("--timeout", type=float, default=300.0)
     options = parser.parse_args()
@@ -180,8 +175,6 @@ def main() -> int:
     selected = [name for name in _selected(names) if name in manifest]
     if options.skip_external:
         selected = [n for n in selected if not SWEEP_ARGUMENTS[n].external]
-    if options.skip_crashing:
-        selected = [n for n in selected if not SWEEP_ARGUMENTS[n].crashes_executor]
 
     stage_layers(client)
 

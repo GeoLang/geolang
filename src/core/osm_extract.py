@@ -1,5 +1,4 @@
 import os
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -105,6 +104,60 @@ def write_coverage(osm_file: Path, extract: Path) -> None:
     ).to_file(extract, layer=COVERAGE_LAYER, driver="GPKG")
 
 
+def _write_feature_layers(osm_file: Path, extract: Path, settings_file: Path) -> None:
+    import pyogrio
+    from pyogrio.raw import open_arrow, write_arrow
+
+    # gdal spills node positions into this directory
+    pyogrio.set_gdal_config_options({"CPL_TMPDIR": str(extract.parent)})
+    try:
+        for layer in FEATURE_LAYERS:
+            with open_arrow(
+                osm_file,
+                layer=layer,
+                where=" OR ".join(f'"{key}" IS NOT NULL' for key in TAG_KEYS),
+                use_pyarrow=False,
+                CONFIG_FILE=str(settings_file),
+            ) as (source, features):
+                write_arrow(
+                    features,
+                    extract,
+                    layer=layer,
+                    driver="GPKG",
+                    geometry_name=source["geometry_name"] or "wkb_geometry",
+                    geometry_type=source["geometry_type"],
+                    crs=source["crs"],
+                    append=extract.exists(),
+                )
+    finally:
+        pyogrio.set_gdal_config_options({"CPL_TMPDIR": None})
+
+
+def require_every_way(osm_file: Path, extract: Path) -> None:
+    import osmium
+    import pyogrio
+
+    def written_ids(layer: str, column: str) -> set[int]:
+        ids = pyogrio.read_dataframe(
+            extract, layer=layer, columns=[column], read_geometry=False
+        )[column]
+        return set(ids.dropna().astype(int))
+
+    tagged_ways = osmium.FileProcessor(str(osm_file), osmium.osm.WAY).with_filter(
+        osmium.filter.KeyFilter(*TAG_KEYS)
+    )
+    missing = {way.id for way in tagged_ways}
+    missing -= written_ids("lines", "osm_id") | written_ids("multipolygons", "osm_way_id")
+    # gdal moves the tags of an outer way to its multipolygon when the relation has none
+    for relation in osmium.FileProcessor(str(osm_file), osmium.osm.RELATION):
+        missing -= {member.ref for member in relation.members if member.type == "w"}
+    if missing:
+        raise RuntimeError(
+            f"{len(missing)} ways of {osm_file} are missing from the extract, "
+            f"the disk of {extract.parent} may be full"
+        )
+
+
 def build_osm_extract(pbf: Path, destination: Path) -> None:
     layer_settings = f"osm_id=yes\nattributes=name,{','.join(TAG_KEYS)}\n"
     settings = f"closed_ways_are_polygons={CLOSED_WAYS_THAT_ARE_AREAS}\n" + "".join(
@@ -114,22 +167,9 @@ def build_osm_extract(pbf: Path, destination: Path) -> None:
         settings_file = Path(directory) / "osmconf.ini"
         settings_file.write_text(settings)
         unfinished = Path(directory) / OSM_EXTRACT_NAME
-        conversion = subprocess.run(
-            [
-                "ogr2ogr",
-                *("-f", "GPKG", str(unfinished), str(pbf.absolute())),
-                *("-oo", f"CONFIG_FILE={settings_file}"),
-                *("-where", " OR ".join(f'"{key}" IS NOT NULL' for key in TAG_KEYS)),
-                *FEATURE_LAYERS,
-            ],
-            # gdal spills node positions into the working directory
-            cwd=directory,
-            capture_output=True,
-            text=True,
-        )
-        # ogr2ogr exits 0 after a failed spill, and the features are then missing
-        if conversion.returncode or "ERROR" in conversion.stderr:
-            raise RuntimeError(f"ogr2ogr could not read {pbf}: {conversion.stderr}")
+        _write_feature_layers(pbf, unfinished, settings_file)
+        # pyogrio raises nothing after a failed spill, and the ways are then missing
+        require_every_way(pbf, unfinished)
         write_coverage(pbf, unfinished)
         unfinished.replace(destination)
 
