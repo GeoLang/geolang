@@ -3,6 +3,7 @@ FROM python:3.11-slim-bookworm
 ENV PYTHONUNBUFFERED=1 \
     TOOL_EXEC_DIR=/app/geolang \
     GDAL_SKIP="VRT OGR_VRT GDALG" \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers \
     PATH=/opt/venv/bin:$PATH
 
 # osmium loads libexpat, the node of playwright loads libatomic, curl is for healthchecks

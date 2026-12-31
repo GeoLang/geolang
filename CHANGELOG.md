@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- 2026-12-31: PDF and PNG export work when the container does not run as root. Chromium was installed in root's home.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added
