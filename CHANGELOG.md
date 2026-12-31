@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
 ### Added
 - 2026-12-30: `geopandas_api` with `color_neighbours` numbers the polygons of a layer so that polygons that touch get
   different colours.
