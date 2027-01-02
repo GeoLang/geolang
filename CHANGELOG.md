@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2027-01-02
+
 ### Fixed
 - 2027-01-02: `get_admin_boundary` and the other tools that look up an outline ask Overpass again when it is busy
   or drops the connection. They failed at the first try.
