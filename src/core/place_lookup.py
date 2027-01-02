@@ -7,7 +7,12 @@ from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, P
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import linemerge, polygonize, unary_union
 
-from src.core.external_pacing import refuse_unfinished_answer, wait_for_turn
+from src.core.external_pacing import (
+    PacedRequests,
+    refuse_unfinished_answer,
+    retry_while_at_capacity,
+    send_while_connections_fail,
+)
 
 GEOKODE_URL_ENV = "GEOKODE_URL"
 GEOKODE_TIMEOUT_SECONDS = 15
@@ -90,12 +95,15 @@ def osm_geometry(osm_type: str, osm_id: int) -> BaseGeometry:
         f"[out:json][timeout:{OVERPASS_QUERY_TIMEOUT_SECONDS}];"
         f"{osm_type}({int(osm_id)});out geom;"
     )
-    wait_for_turn(OVERPASS_URL)
-    response = requests.post(
-        OVERPASS_URL,
-        data={"data": query},
-        headers={"User-Agent": OVERPASS_USER_AGENT},
-        timeout=OVERPASS_REQUEST_TIMEOUT_SECONDS,
+    response = send_while_connections_fail(
+        lambda: requests.post(
+            OVERPASS_URL,
+            data={"data": query},
+            headers={"User-Agent": OVERPASS_USER_AGENT},
+            timeout=OVERPASS_REQUEST_TIMEOUT_SECONDS,
+            auth=PacedRequests(),
+            hooks={"response": retry_while_at_capacity},
+        )
     )
     response.raise_for_status()
     answer = response.json()

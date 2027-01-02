@@ -72,6 +72,15 @@ def retry_while_at_capacity(
     return response
 
 
+def send_while_connections_fail(send):
+    for wait in OVERPASS_AT_CAPACITY_WAITS_SECONDS:
+        try:
+            return send()
+        except requests.ConnectionError:
+            time.sleep(wait)
+    return send()
+
+
 def check_overpass_response(response: requests.Response, **_request_arguments) -> None:
     # the overpass status page and its 429 and 504 pages are not json
     if "json" in response.headers.get("Content-Type", ""):

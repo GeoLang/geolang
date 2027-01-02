@@ -11,7 +11,7 @@ from osmnx._errors import ResponseStatusCodeError
 from shapely.geometry import box
 
 from src.agents.tools._osm_features import osm_features_inside
-from src.core import external_pacing, utils
+from src.core import external_pacing, place_lookup, utils
 from src.core.external_pacing import (
     SECONDS_BETWEEN_REQUESTS,
     OverpassQueryFailed,
@@ -101,7 +101,7 @@ TIMED_OUT = {
 def overpass_answering(pacing_directory, monkeypatch):
     servers = []
 
-    def start(answer, refusals=0):
+    def start(answer, refusals=0, dropped_connections=0):
         requests_seen = []
 
         class Overpass(BaseHTTPRequestHandler):
@@ -109,6 +109,9 @@ def overpass_answering(pacing_directory, monkeypatch):
                 requests_seen.append(
                     self.rfile.read(int(self.headers["Content-Length"]))
                 )
+                if len(requests_seen) <= dropped_connections:
+                    self.close_connection = True
+                    return
                 refused = len(requests_seen) <= refusals
                 body = b"at capacity" if refused else json.dumps(answer).encode()
                 self.send_response(502 if refused else 200)
@@ -131,6 +134,7 @@ def overpass_answering(pacing_directory, monkeypatch):
         monkeypatch.setattr(
             osmnx.settings, "overpass_url", f"http://127.0.0.1:{server.server_port}/api"
         )
+        monkeypatch.setattr(place_lookup, "OVERPASS_URL", osmnx.settings.overpass_url)
         utils.preload_geo_stack()
         return requests_seen
 
@@ -172,3 +176,25 @@ def test_a_query_is_sent_again_while_overpass_is_at_capacity(
 
     assert len(requests_seen) == 3
     assert len(set(requests_seen)) == 1
+
+
+@pytest.mark.parametrize("trouble", ["refusals", "dropped_connections"])
+def test_an_outline_is_asked_for_again_while_overpass_is_busy(
+    overpass_answering, monkeypatch, trouble
+):
+    monkeypatch.setattr(external_pacing, "OVERPASS_AT_CAPACITY_WAITS_SECONDS", (0, 0))
+    requests_seen = overpass_answering(CAFE, **{trouble: 2})
+
+    assert place_lookup.osm_geometry("node", 1).coords[0] == (7.415, 43.735)
+    assert len(requests_seen) == 3
+
+
+def test_an_outline_fails_once_overpass_has_dropped_every_connection(
+    overpass_answering, monkeypatch
+):
+    monkeypatch.setattr(external_pacing, "OVERPASS_AT_CAPACITY_WAITS_SECONDS", (0, 0))
+    requests_seen = overpass_answering(CAFE, dropped_connections=3)
+
+    with pytest.raises(requests.ConnectionError):
+        place_lookup.osm_geometry("node", 1)
+    assert len(requests_seen) == 3
